@@ -1,0 +1,41 @@
+# Резерв PMS на tw-hotel: подключается ПОСЛЕДНИМ -f — после копий с vk-hotel
+# docker-compose.yml, docker-compose.override.yml, images.yml и docker-compose.cluster.yml.
+# Ставится в /etc/kars-hotel-standby/. Сеть, тома и адреса — свои, остальное — как на vk-hotel.
+services:
+  postgres:
+    pull_policy: never
+  redis:
+    pull_policy: never
+  minio:
+    pull_policy: never
+  api:
+    pull_policy: never
+    environment:
+      # Адреса фото и ссылок — резервный домен: на нём резерв и работает
+      # (адрес фото собирается при выдаче, в базе только ключи).
+      PUBLIC_URL: https://hotel.karsavia-reserve.ru
+      S3_PUBLIC_URL: https://hotel.karsavia-reserve.ru
+  web:
+    pull_policy: never
+  backup:
+    pull_policy: never
+  caddy:
+    pull_policy: never
+
+networks:
+  default:
+    # Как на vk-hotel. В ufw tw-hotel открыт доступ из этой подсети к своему узлу
+    # Patroni (10.77.0.5:5442, 8018): он приходит не через wgk.
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
+          gateway: 172.18.0.1
+
+volumes:
+  # Копии с vk-hotel (kars-hotel-standby-pull files/caddy) — они же живое хранилище в рабочем режиме.
+  minio_data:
+    driver: local
+    driver_opts: { type: none, o: bind, device: /var/lib/kars-hotel-standby/minio }
+  caddy_data:
+    driver: local
+    driver_opts: { type: none, o: bind, device: /var/lib/kars-hotel-standby/caddy-data }

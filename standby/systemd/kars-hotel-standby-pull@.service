@@ -1,0 +1,7 @@
+[Unit]
+Description=kars-hotel: копия с vk-hotel (%i)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kars-hotel-standby-pull %i
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,10 @@
+[Unit]
+Description=kars-hotel: копия с vk-hotel (caddy) по расписанию
+[Timer]
+Unit=kars-hotel-standby-pull@caddy.service
+OnBootSec=3min
+OnUnitActiveSec=1d
+RandomizedDelaySec=30min
+Persistent=true
+[Install]
+WantedBy=timers.target

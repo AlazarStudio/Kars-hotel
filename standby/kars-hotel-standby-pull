@@ -1,0 +1,62 @@
+#!/bin/bash
+# Забор копии PMS с vk-hotel на tw-hotel (через привратника kars-hotel-pull, только чтение).
+# Режимы: files (том MinIO, раз в минуту), dump (раз в 15 мин, хранится 2 суток), config (раз в час),
+#         images (образы, раз в час, качает только изменившиеся), caddy (сертификаты, раз в сутки).
+# В рабочем режиме (файл ACTIVE, см. kars-hotel-standby) забор выключен:
+# иначе rsync --delete с ожившего vk-hotel стёр бы фото, загруженные уже на резерве.
+set -o pipefail
+MODE=$1
+BASE=/var/lib/kars-hotel-standby
+[ -f "$BASE/ACTIVE" ] && { echo "резерв в рабочем режиме — забор выключен"; exit 0; }
+KEY=/root/.ssh/kars-hotel-vk-pull
+VK="ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -i $KEY ubuntu@10.77.0.4"
+mkdir -p "$BASE"/{minio,db,config,caddy-data}; chmod 700 "$BASE"
+exec 9>"/run/kars-hotel-standby-$MODE.lock"; flock -n 9 || exit 0
+case "$MODE" in
+  files)
+    rsync -a --delete --timeout=120 -e "ssh -o BatchMode=yes -o ConnectTimeout=20 -i $KEY" \
+      ubuntu@10.77.0.4:/ "$BASE/minio/" || exit 1 ;;
+  dump)
+    # со своей реплики (pms-tw); не вышло — с vk-hotel
+    db=$(sed -n 's/^POSTGRES_DB=//p' "$BASE/config/Kars-hotel/.env" 2>/dev/null); db=${db:-kars_hotel}
+    f="$BASE/db/kars_hotel-$(date +%Y%m%d-%H%M).dump"
+    { docker exec kars-hotel-patroni pg_dump -h /var/run/postgresql -p 5442 -U postgres -Fc -d "$db" 2>/dev/null || $VK dump; } > "$f.tmp" \
+      && [ "$(head -c 5 "$f.tmp")" = "PGDMP" ] && [ "$(stat -c %s "$f.tmp")" -gt 100000 ] \
+      && mv "$f.tmp" "$f" && ln -sfn "$(basename "$f")" "$BASE/db/latest.dump" || { rm -f "$f.tmp"; exit 1; }
+    find "$BASE/db" -name 'kars_hotel-*.dump' -mmin +2880 -delete ;;
+  config)
+    t="$BASE/config.tmp"; rm -rf "$t"; mkdir -p "$t"
+    $VK config | tar -xz -C "$t" && [ -f "$t/Kars-hotel/.env" ] && [ -f "$t/Kars-hotel/docker-compose.cluster.yml" ] \
+      && rm -rf "$BASE/config" && mv "$t" "$BASE/config" || { rm -rf "$t"; exit 1; } ;;
+  images)
+    # Образы всех семи сервисов, на которых работает vk-hotel; имена и теги — как там.
+    want=$($VK image-ids) && [ "$(printf '%s\n' "$want" | grep -c ' sha256:')" = 7 ] || exit 1
+    if [ "$want" != "$(cat "$BASE/images.ids" 2>/dev/null)" ]; then
+      need=$(while read -r svc name id; do
+        [ "$(docker image inspect -f '{{.Id}}' "$name" 2>/dev/null)" = "$id" ] || echo "$name"
+      done <<< "$want" | sort -u | xargs)
+      if [ -n "$need" ]; then
+        $VK "images $need" | gunzip | docker load >/dev/null || exit 1
+      fi
+      y="$BASE/images.yml.tmp"; echo "services:" > "$y"
+      while read -r svc name id; do
+        [ "$(docker image inspect -f '{{.Id}}' "$name")" = "$id" ] || exit 1
+        printf '  %s:\n    image: %s\n' "$svc" "$name" >> "$y"
+      done <<< "$want"
+      mv "$y" "$BASE/images.yml"
+      # прочие теги этих репозиториев не держим (правило проекта с 28.10.2026)
+      # имя без тега (kars-hotel-backup) в списке образов — это :latest
+      keep=$(awk '{n=$2; if (n !~ /:[^\/]*$/) n=n":latest"; print n}' <<< "$want")
+      for repo in $(awk '{n=$2; sub(/:[^:]*$/, "", n); print n}' <<< "$want" | sort -u); do
+        docker image ls --format '{{.Repository}}:{{.Tag}}' "$repo" | grep -v -x -F "$keep" | xargs -r docker rmi >/dev/null
+      done
+      docker image prune -f >/dev/null
+      printf '%s\n' "$want" > "$BASE/images.ids"
+    fi ;;
+  caddy)
+    # Сертификаты: с ними резерв сразу отвечает по https, не дожидаясь Let's Encrypt.
+    t="$BASE/caddy-data.tmp"; rm -rf "$t"; mkdir -p "$t"
+    $VK caddy-data | tar -xz -C "$t" && [ -d "$t/caddy" ] && rm -rf "$BASE/caddy-data" && mv "$t" "$BASE/caddy-data" || { rm -rf "$t"; exit 1; } ;;
+  *) echo "режим: files | dump | config | images | caddy"; exit 2 ;;
+esac
+date -Is > "$BASE/last-$MODE.ok"

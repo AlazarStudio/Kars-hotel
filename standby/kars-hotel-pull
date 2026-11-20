@@ -1,0 +1,58 @@
+#!/bin/bash
+# «Привратник» на vk-hotel: единственное, что может делать ключ резерва tw-hotel.
+# Чтение: дамп базы, настройки, образы, сертификаты, том MinIO (rrsync -ro).
+# Плюс рубильник fence-app и приём фото обратно — только при открытом шлюзе.
+# Ставится в /usr/local/bin/kars-hotel-pull; в ~ubuntu/.ssh/authorized_keys:
+#   restrict,from="10.77.0.5",command="/usr/local/bin/kars-hotel-pull" ssh-ed25519 … kars-hotel-standby
+# Устройство — docs/superpowers/specs/2026-11-20-pms-standby-tw-hotel-design.md.
+set -o pipefail
+P=kars-hotel
+SERVICES="postgres redis minio api web backup caddy"
+APP="$P-api-1 $P-web-1 $P-backup-1"
+MINIO=/var/lib/docker/volumes/${P}_minio_data/_data/
+
+image_ids() {
+  # «сервис имя:тег sha256:…» по каждому контейнеру приложения
+  for s in $SERVICES; do
+    sudo -n docker inspect -f "$s {{.Config.Image}} {{.Image}}" "$P-$s-1" || return 1
+  done
+}
+
+case "$SSH_ORIGINAL_COMMAND" in
+  dump)
+    db=$(sudo -n sed -n 's/^POSTGRES_DB=//p' /home/ubuntu/Kars-hotel/.env)
+    exec sudo -n docker exec kars-hotel-patroni pg_dump -h /var/run/postgresql -p 5442 -U postgres -Fc -d "${db:-kars_hotel}" ;;
+  config)
+    exec sudo -n tar -C /home/ubuntu -cz Kars-hotel/.env Kars-hotel/docker-compose.yml Kars-hotel/docker-compose.override.yml \
+      Kars-hotel/docker-compose.cluster.yml Kars-hotel/Caddyfile Kars-hotel/cluster/haproxy.cfg Kars-hotel/backup 2>/dev/null ;;
+  image-ids)
+    image_ids ;;
+  "images "*)
+    # только образы, на которых сейчас работает PMS
+    allowed=$(image_ids | awk '{print $2}') || exit 1
+    want=${SSH_ORIGINAL_COMMAND#images }
+    for i in $want; do
+      printf '%s\n' "$allowed" | grep -qxF -- "$i" || { echo "kars-hotel-pull: образ не в работе: $i" >&2; exit 1; }
+    done
+    sudo -n docker save $want | gzip -1 ;;
+  caddy-data)
+    exec sudo -n tar -C /var/lib/docker/volumes/${P}_caddy_data/_data -cz caddy ;;
+  "rsync --server --sender "*)
+    exec sudo -n env SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" /usr/bin/rrsync -ro "$MINIO" ;;
+  "rsync --server "*)
+    # Возврат с резерва: фото, загруженные на tw-hotel, — обратно в том MinIO. Без удаления,
+    # только при открытом шлюзе (sudo touch /etc/kars-hotel/allow-files-in; после — удалить)
+    # и при остановленном minio здесь (standby/README.md, «Возврат»).
+    [ -f /etc/kars-hotel/allow-files-in ] || { echo "kars-hotel-pull: приём файлов закрыт" >&2; exit 1; }
+    case "$SSH_ORIGINAL_COMMAND" in *--delete*) echo "kars-hotel-pull: удаление запрещено" >&2; exit 1 ;; esac
+    exec sudo -n env SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" /usr/bin/rrsync -wo "$MINIO" ;;
+  fence-app)
+    # Резерв tw-hotel стал главным: приложение здесь работать не должно (две PMS, двойные таймеры).
+    # База, etcd, minio, redis и caddy остаются. Вернуть — standby/README.md, «Возврат».
+    for c in $APP; do
+      sudo -n docker update --restart=no "$c" >/dev/null 2>&1; sudo -n docker stop -t 20 "$c" >/dev/null 2>&1
+    done
+    echo "app-fenced $(hostname) $(date -Is)"; exit 0 ;;
+  *)
+    echo "kars-hotel-pull: запрещено: $SSH_ORIGINAL_COMMAND" >&2; exit 1 ;;
+esac
