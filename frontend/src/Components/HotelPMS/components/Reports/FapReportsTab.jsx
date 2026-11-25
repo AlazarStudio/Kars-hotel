@@ -6,8 +6,9 @@ import { getFapReport, listFapReports, sendFapInvoice, sendFapReport } from '../
 
 /**
  * 4.2 · Детализация для Kars Avia по заявкам ФАП. Состав гостей приходит из Авиа,
- * гостиница вносит номера, ночи и питание и отправляет на согласование. После
- * утверждения авиакомпанией прикладывает счёт PDF. Денег здесь нет: цены считает Авиа.
+ * гостиница вносит номера, ночи и питание и отправляет на согласование. Счёт PDF
+ * прикладывает, как только Карс согласует закупку (`invoiceOpen`, с 25.11.2026) —
+ * утверждения авиакомпанией не ждёт. Денег здесь нет: цены считает Авиа.
  */
 
 const STAGE = ['Отчёт у диспетчера', 'На проверке', 'Цены согласованы', 'Утверждён авиакомпанией'];
@@ -198,7 +199,7 @@ export default function FapReportsTab() {
           </div>
           {i.comment && <div className={classes.fapComment}>Комментарий авиакомпании: {i.comment}</div>}
           {open === i.fapHotelId && <Report item={i} onDone={done} />}
-          {i.approved && !i.invoice && <Invoice item={i} onDone={done} />}
+          {i.invoiceOpen && !i.invoice && <Invoice item={i} onDone={done} />}
         </div>
       ))}
     </div>

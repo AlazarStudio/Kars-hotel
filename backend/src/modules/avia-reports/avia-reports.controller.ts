@@ -51,7 +51,7 @@ export class AviaReportsController {
   @Post('fap/:id/invoice')
   @RequirePermissions('avia-report.access')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
-  @ApiOperation({ summary: 'Attach the invoice PDF after the airline approved the report' })
+  @ApiOperation({ summary: 'Attach the invoice PDF once Kars approved the purchase' })
   async fapInvoice(
     @CurrentUser() user: AuthenticatedRequestUser,
     @Param('id') id: string,
