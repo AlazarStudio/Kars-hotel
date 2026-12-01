@@ -1,0 +1,22 @@
+/* Этапы мастера: одинаковые по размеру, завершение и текущий шаг читаются отдельно. */
+.steps { padding: 14px 24px 16px; border-bottom: 1px solid #DFE7F1; background: #F7F9FC; flex-shrink: 0; }
+.list { display: grid; grid-template-columns: repeat(var(--step-count), minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.step { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 10px 8px; border: 1px solid transparent; border-radius: 9px; }
+.stepNo { display: grid; place-items: center; flex: none; width: 27px; height: 27px; border-radius: 50%; color: #65758B; background: #E9EEF5; font-size: 12px; font-weight: 650; }
+.stepLabel { font-size: 12px; color: #6C7B90; line-height: 1.35; }
+.stepCurrent { background: #fff; border-color: #D8E6F5; box-shadow: 0 2px 5px rgba(24, 65, 115, .05); }
+.stepCurrent .stepNo { color: #fff; background: #1E88E5; box-shadow: 0 0 0 3px #EAF4FE; }
+.stepCurrent .stepLabel { color: #123B68; font-weight: 650; }
+.stepDone .stepNo { background: #E4F3EB; color: #258456; }
+.stepDone .stepLabel { color: #435A70; }
+.hint { display: flex; align-items: baseline; gap: 12px; margin-top: 12px; font-size: 12px; line-height: 1.5; color: #63748A; }
+.progress { flex: none; color: #415871; font-size: 11px; font-weight: 650; }
+@media (max-width: 640px) {
+  .steps { padding: 12px 16px; }
+  .step { justify-content: center; padding: 8px 2px; gap: 5px; }
+  .stepLabel { display: none; }
+  .stepCurrent .stepLabel { display: block; font-size: 11px; }
+  .stepCurrent { grid-column: span 2; }
+  .list { grid-template-columns: repeat(calc(var(--step-count) + 1), minmax(0, 1fr)); }
+  .hint { align-items: flex-start; gap: 10px; }
+}

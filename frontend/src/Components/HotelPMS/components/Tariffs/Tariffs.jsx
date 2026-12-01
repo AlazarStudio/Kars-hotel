@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useId, useLayoutEffect } from 'react';
 import {
   format, startOfMonth,
   addDays, subDays, parseISO,
@@ -6,25 +6,31 @@ import {
 } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import classes from './Tariffs.module.css';
-import { useRatePlans, useCreateRatePlan, useUpdateRatePlan, useDeleteRatePlan } from '../../../../hooks/api/useRatePlans';
-import { useRoomTypes } from '../../../../hooks/api/useRoomTypes';
+import { useRatePlans, useTariffRoomTypes, useCreateRatePlan, useUpdateRatePlan, useDeleteRatePlan } from '../../../../hooks/api/useRatePlans';
 import {
   useRates, useBulkUpsertRates, useFillRates,
   useStandardRates, useSetStandardRates,
   useSeasons, useReplaceSeasons,
 } from '../../../../hooks/api/useRates';
-import { useOperatorContractPrices } from '../../../../hooks/api/useOperatorContractPrices';
+import { useContracts } from '../../../../hooks/api/useContracts';
 import { usePartners } from '../../../../hooks/api/usePartners';
+import { useAuth } from '../../../../auth/AuthContext';
 import {
-  STATE_LABEL, GUEST_KIND_LABELS, VAT_RATES,
-  accommodationRows, matchContractRows,
+  GUEST_KIND_LABELS, GUEST_KIND_SHORT, MEAL_PLAN_SHORT,
   occupancyColumns, occupancyLabel, priceKey, pickOccupancy, partnerConditions,
-  MEAL_PLAN_SHORT, planDocs, planSlice, sliceCells, contractPeriods, contractSlices,
-  sliceName, planForSlice, rowLabel,
+  planForSlice,
+  sliceOptions, reconcileSlice, contractViewKey, contractAvailabilityText,
 } from './corporateTariff';
+import { saveWizardSteps } from './tariffWizard';
 import NumberInput from '../../shared/NumberInput.jsx';
 import Select from '../../shared/Select';
 import DateInput from '../../shared/DateInput';
+import WizardSteps from '../../shared/WizardSteps.jsx';
+import ContractPricesTab, { ContractTariffPreview, ContractPriceNotice } from './ContractPricesTab';
+import ContractCalendar from './ContractCalendar';
+import DialogLayer from '../../shared/DialogLayer';
+import ConfirmDialog from '../../shared/ConfirmDialog';
+import useModalCloseGuard from '../../shared/useModalCloseGuard';
 
 /* 5.3 · подписи — без латинских аббревиатур: гостиница читает «что
    входит», а не код канала продаж. */
@@ -75,41 +81,12 @@ const CAL_DAY_MIN = 46;
 const TODAY = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; })();
 
 const codeFromName = (name) =>
-  name.toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_-]/g, '').slice(0, 32) || 'PLAN';
+  !name.trim() ? '' : name.toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_-]/g, '').slice(0, 32) || 'PLAN';
+
+const formSignature = (form) => JSON.stringify(Object.fromEntries(Object.entries(form).filter(([key]) => !['id', '_autoCode'].includes(key))));
 
 const fmtRub = (v) => Number(v).toLocaleString('ru-RU');
 const fmtDay = (d) => (d ? format(parseISO(String(d).slice(0, 10)), 'dd.MM.yyyy') : '—');
-const lastValidTo = (docs) =>
-  (docs ?? []).map((d) => d.validTo).filter(Boolean).sort().pop() ?? null;
-const MEAL_KIND_LABELS = { BREAKFAST: 'Завтрак', LUNCH: 'Обед', DINNER: 'Ужин' };
-
-/* Строки договора, НЕ легшие в тариф, — сгруппированно по причине.
- *
- * «Для другой авиакомпании» и «с другим питанием» — не ошибка: это строки
- * других тарифов того же договора, их называем спокойно. «Такой категории
- * нет» и «по запросу» — повод гостинице разобраться: по этим строкам её
- * посчитают не по тарифу. */
-const QUIET_REASONS = ['для другой авиакомпании', 'для другого вида брони', 'другое юрлицо'];
-function SkippedRows({ skipped }) {
-  if (!skipped?.length) return null;
-  const groups = new Map();
-  for (const s of skipped) {
-    const g = groups.get(s.reason) ?? [];
-    g.push(rowLabel(s.row));
-    groups.set(s.reason, g);
-  }
-  return [...groups].map(([reason, labels]) => {
-    const quiet = QUIET_REASONS.includes(reason) || reason.startsWith('с питанием');
-    const uniq = [...new Set(labels)];
-    return (
-      <div key={reason} className={quiet ? classes.fillQuiet : classes.fillWarn}>
-        {quiet ? 'Не для этого тарифа' : 'Не легли'} ({reason}): {labels.length}{' '}
-        {labels.length === 1 ? 'строка' : labels.length < 5 ? 'строки' : 'строк'} —{' '}
-        {uniq.slice(0, 3).join('; ')}{uniq.length > 3 ? ` и ещё ${uniq.length - 3}` : ''}.
-      </div>
-    );
-  });
-}
 const day10 = (s) => (typeof s === 'string' ? s.slice(0, 10) : format(s, 'yyyy-MM-dd'));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -148,62 +125,105 @@ function buildResolver(standardRates, seasons) {
 // ─────────────────────────────────────────────────────────────────────────────
 // RatePlanForm modal
 // ─────────────────────────────────────────────────────────────────────────────
-/* 5.2 · Новый тариф — мастером. Первые два шага — эта форма: без них тарифа ещё нет.
-   Цены и сезоны сохраняются по готовому тарифу, поэтому после создания мастер
-   продолжается в `PlanWizard` теми же экранами, что и вкладки тарифа. */
-const WIZARD_STEPS = ['Для кого', 'Питание', 'Цены', 'Сезоны', 'Проверка'];
-const WIZARD_HINTS = [
-  'Назовите тариф и скажите, для кого он: для всех гостей или для партнёра по договору.',
+/* 5.2 · Новый тариф — мастером: у своего тарифа свои шаги, у договорного свои.
+   Шаги — те же экраны, что вкладки тарифа: правило одно, и что заполнено в
+   мастере, то и видно на вкладке. */
+const STEPS_OWN = ['Для кого', 'Питание', 'Цены', 'Сезоны', 'Проверка'];
+const STEPS_CORP = ['Для кого', 'Договор', 'Срез', 'Проверка'];
+const HINTS_OWN = [
+  'Назовите тариф и скажите, для кого он.',
   'Что входит в тариф и платит ли гость за питание отдельно.',
   'Одна цена за номер или своя цена на каждое число гостей.',
   'Необязательно: другие цены на отдельные даты. Можно пропустить.',
-  'Проверьте и закройте окно: всё уже сохранено.',
+  'Проверьте тариф. «Готово» сохранит условия, цены и сезоны.',
+];
+const HINTS_CORP = [
+  'Назовите тариф. Он будет считаться по договору партнёра.',
+  'Выберите договор из реестра Kars Avia — цены придут из него.',
+  'Для кого этот срез: юрлицо, авиакомпания, вид брони, питание.',
+  'Проверьте цены, сроки и категории. Тариф без цен можно создать заранее.',
 ];
 
-function WizardSteps({ step }) {
+/* Питание корпоративного тарифа — только из договора: цена питания приходит
+   из него же, и вариант, которого в договоре нет, никогда не посчитается.
+   Поэтому при выборе договора берём его вариант, сохраняя уже выбранный,
+   если он в договоре есть; договор без сеток оставляет выбор человеку. */
+const contractMeals = (contract) => [...new Set((contract?.slices ?? []).map((s) => s.mealPlan))];
+const mealForContract = (contract, preferred) => {
+  const options = contractMeals(contract);
+  if (!options.length) return preferred ?? 'NONE';
+  return options.includes(preferred) ? preferred : options[0];
+};
+
+/* Проверка своего тарифа: он уже создан, цены и сезоны записаны своими
+   кнопками на шагах выше. Говорим то же, что говорило второе окно мастера. */
+function OwnTariffCheck({ plan, form }) {
+  const { data: standard = [] } = useStandardRates(plan.id);
+  const priced = standard.filter((s) => Number(s.price) > 0).length;
   return (
-    <div style={{ padding: '0 24px 8px' }}>
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
-        {WIZARD_STEPS.map((s, i) => (
-          <span key={s} style={{ fontWeight: i === step ? 700 : 400, color: i === step ? '#1B2A47' : '#8896AB' }}>
-            {i + 1}. {s}
-          </span>
-        ))}
-      </div>
-      <div className={classes.fieldHint} style={{ marginTop: 6 }}>{WIZARD_HINTS[step]}</div>
+    <div className={classes.reviewSummary} style={{ gridColumn: '1/-1' }}>
+      <div className={classes.reviewHeading}><div><span className={classes.reviewOverline}>Свой тариф гостиницы</span><h3>{form.name}</h3></div><code>{form.code}</code></div>
+      <dl className={classes.reviewFacts}>
+        <div><dt>Базовые цены</dt><dd>{priced > 0 ? `Задано: ${priced}` : 'Пока не заданы'}</dd></div>
+        <div><dt>Питание</dt><dd>{MEAL_PLAN_LABELS[form.mealPlan] ?? form.mealPlan}</dd></div>
+        <div><dt>Статус</dt><dd>{form.isActive ? 'Активен' : 'Неактивен'}</dd></div>
+      </dl>
+      {!priced && <div className={classes.fieldHint}>Тариф не продаётся, пока для него не заданы цены.</div>}
     </div>
   );
 }
 
-function RatePlanForm({ plan, allPlans, onSave, onDelete, onClose, saving, error, contracts, partners }) {
+function RatePlanForm({ plan, prefill, allPlans, contracts, partners, roomTypes, onSave, onDelete, onClose, saving, error }) {
   const isNew = !plan?.id;
+  /* Договор и срез приходят из блока «Цены по договору» уже выбранными.
+     Названия среди них нет, а без него тариф не создать (сервер ждёт name и
+     code), поэтому первый шаг мастера остаётся первым. */
   const [step, setStep] = useState(0);
-  const showWho = !isNew || step === 0;
-  const showMeal = !isNew || step === 1;
+  /* Свой тариф создаётся на втором шаге: без id не показать ни цены, ни
+     сезоны, а второго окна больше нет. Созданный тариф живёт здесь. */
+  const [created, setCreated] = useState(null);
+  const [savingStep, setSavingStep] = useState(false);
+  const [previewState, setPreviewState] = useState({ loading: true, error: false });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showRequired, setShowRequired] = useState(false);
+  const pricesSave = useRef(null);
+  const seasonsSave = useRef(null);
+  const stepBody = useRef(null);
   const [form, setForm] = useState({
-    code:               plan?.code               ?? '',
-    name:               plan?.name               ?? '',
-    description:        plan?.description        ?? '',
-    mealPlan:           plan?.mealPlan            ?? 'NONE',
-    // 5.3 · цена питания: в цене номера или на гостя — по приёмам или за сутки.
-    mealIncluded:       plan?.mealIncluded        ?? true,
-    mealPerDayMode:     plan?.mealPricePerDay != null,
-    mealPriceBreakfast: plan?.mealPriceBreakfast  ?? null,
-    mealPriceLunch:     plan?.mealPriceLunch      ?? null,
-    mealPriceDinner:    plan?.mealPriceDinner     ?? null,
-    mealPricePerDay:    plan?.mealPricePerDay     ?? null,
-    allInclusiveNote:   plan?.allInclusiveNote    ?? '',
-    isActive:           plan?.isActive            ?? true,
-    parentRatePlanId:   plan?.parentRatePlanId    ?? '',
-    priceModifierType:  plan?.priceModifierType   ?? 'PERCENT',
-    priceModifierValue: plan?.priceModifierValue  ?? 0,
-    forOperator:        plan?.forOperator          ?? false,
-    operatorContract:   plan?.operatorContract      ?? '',
-    partnerId:          plan?.partnerId             ?? '',
-    partnerAccountId:   plan?.partnerAccountId      ?? '',
-    partnerCustomerId:  plan?.partnerCustomerId     ?? '',
-    guestKind:          plan?.guestKind             ?? '',
-    vatRate:            plan?.vatRate != null ? String(Number(plan.vatRate)) : '',
+    /* id — чтобы «Готово» после создания своего тарифа дописывало его, а не
+       заводило второй. */
+    id: plan?.id ?? '',
+    code: plan?.code ?? '',
+    name: plan?.name ?? '',
+    description: plan?.description ?? '',
+    mealPlan: mealForContract(
+      prefill?.contract,
+      prefill?.slice?.mealPlan ?? plan?.mealPlan,
+    ),
+    mealIncluded: plan?.mealIncluded ?? true,
+    mealPerDayMode: plan?.mealPricePerDay != null,
+    mealPriceBreakfast: plan?.mealPriceBreakfast ?? null,
+    mealPriceLunch: plan?.mealPriceLunch ?? null,
+    mealPriceDinner: plan?.mealPriceDinner ?? null,
+    mealPricePerDay: plan?.mealPricePerDay ?? null,
+    allInclusiveNote: plan?.allInclusiveNote ?? '',
+    isActive: plan?.isActive ?? true,
+    parentRatePlanId: plan?.parentRatePlanId ?? '',
+    priceModifierType: plan?.priceModifierType ?? 'PERCENT',
+    priceModifierValue: plan?.priceModifierValue ?? 0,
+    forOperator: plan?.forOperator ?? Boolean(prefill),
+    operatorContract: prefill?.contract?.number ?? plan?.operatorContract ?? '',
+    partnerId: prefill?.contract?.partnerId ?? plan?.partnerId ?? '',
+    partnerAccountId: prefill?.contract?.account
+      ? (partners.find((p) => p.id === prefill.contract.partnerId)?.accounts ?? [])
+          .find((a) => a.code === prefill.contract.account.code)?.id ?? ''
+      : (plan?.partnerAccountId ?? ''),
+    partnerCustomerId: prefill?.slice?.customer
+      ? (partners.find((p) => p.id === prefill.contract.partnerId)?.customers ?? [])
+          .find((c) => c.code === prefill.slice.customer)?.id ?? ''
+      : (plan?.partnerCustomerId ?? ''),
+    guestKind: prefill?.slice?.guestKind ?? plan?.guestKind ?? '',
+    vatRate: plan?.vatRate != null ? String(Number(plan.vatRate)) : '',
     _autoCode: isNew,
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -215,62 +235,141 @@ function RatePlanForm({ plan, allPlans, onSave, onDelete, onClose, saving, error
     setForm(f => ({ ...f, code: v.toUpperCase().replace(/[^A-Z0-9_-]/g, ''), _autoCode: false }));
   };
 
-  const parentOptions = allPlans.filter(p => p.id !== plan?.id);
-  /* Корпоративный тариф не наследуется: правка родителя меняла бы уже
-     подтверждённые цены молча. Поэтому признак и базовый план — исключающие
-     друг друга, и включение первого гасит второй прямо в форме, а не отказом
-     сервера после «Сохранить». */
+  const parentOptions = allPlans.filter(p => p.id !== plan?.id && !p.forOperator);
+  /* Корпоративный тариф не наследуется: правка родителя меняла бы цены молча.
+     Поэтому признак и базовый план — исключающие друг друга, и включение
+     первого гасит второй прямо в форме, а не отказом сервера после
+     «Сохранить». Условия корпоративного тарифа приходят из договора — при
+     выключении гасим их вместе с признаком, чтобы в свой тариф не попали
+     чужие. */
   const setCorporate = (on) =>
     setForm(f => ({
       ...f,
       forOperator: on,
       parentRatePlanId: on ? '' : f.parentRatePlanId,
-      // Партнёр у гостиницы чаще всего один — не заставлять выбирать очевидное.
-      partnerId: on ? (f.partnerId || (partners.length === 1 ? partners[0].id : '')) : '',
+      ...(on ? {} : {
+        operatorContract: '', partnerId: '', partnerAccountId: '', partnerCustomerId: '', guestKind: '',
+      }),
     }));
-  /* Юрлица и заказчики — из справочника ВЫБРАННОГО партнёра; смена партнёра
-     сбрасывает их, иначе в тарифе осталось бы условие чужого справочника. */
-  const setPartner = (id) =>
-    setForm(f => ({ ...f, partnerId: id, partnerAccountId: '', partnerCustomerId: '' }));
-  const partner = partners.find(p => p.id === form.partnerId) ?? null;
-  const whoInvalid =
-    !form.name || !form.code ||
-    // Договоров ещё нет — тариф можно завести заранее; сверят его, когда договор появится.
-    (form.forOperator && contracts.length > 0 && !form.operatorContract) ||
-    (form.forOperator && partners.length > 0 && !form.partnerId);
+
+  const stepList = form.forOperator ? STEPS_CORP : STEPS_OWN;
+  const hints = form.forOperator ? HINTS_CORP : HINTS_OWN;
+  const chosenContract = contracts.find(
+    (c) => c.number.trim() === form.operatorContract.trim() && (!form.partnerId || c.partnerId === form.partnerId),
+  );
+  const partner = partners.find((p) => p.id === form.partnerId);
+  const options = sliceOptions(chosenContract, partner, form);
+  const setSlice = (key, value) => setForm((f) => reconcileSlice(chosenContract, partner, { ...f, [key]: value }));
+  const validSlice = !options.unresolvedAccount && !options.unresolvedCustomer &&
+    (chosenContract?.account || form.partnerAccountId ? options.accounts.some((a) => a.id === form.partnerAccountId) : true) &&
+    options.meals.includes(form.mealPlan) &&
+    options.kinds.some((k) => (k ?? '') === (form.guestKind ?? '')) &&
+    (options.anyCustomer || options.customers.some((c) => c.id === form.partnerCustomerId));
+  const busy = saving || savingStep;
+  const initialSignature = useRef(formSignature(form));
+  const closeGuard = useModalCloseGuard({ onClose, busy,
+    dirty: formSignature(form) !== initialSignature.current,
+    force: (isNew && step > 0) || !!created,
+    message: created ? 'Тариф уже создан: записанные цены и сезоны останутся. Несохранённые изменения будут потеряны. Вернуться к настройке можно из карточки тарифа.' : undefined,
+  });
+  useEffect(() => {
+    setShowRequired(false);
+    if (stepBody.current) stepBody.current.scrollTop = 0;
+    if (step > 0) stepBody.current?.focus();
+  }, [step]);
+
+  const canNext =
+    step === 0
+      ? Boolean(form.name.trim().length >= 2 && /^[A-Z0-9_-]{2,32}$/.test(form.code))
+      : form.forOperator && step === 1
+        ? Boolean(chosenContract && form.partnerId)
+        : form.forOperator && step === 2
+          ? validSlice
+          : true;
+
+  /* Договор корпоративному тарифу нужен и на последнем шаге, и в правке: без
+     него цены брать неоткуда. */
+  const canFinish = canNext && (!form.forOperator || (chosenContract && validSlice &&
+    (!isNew || (!previewState.loading && !previewState.error))));
+
+  /* В правке шаг один, как было: степпера нет, все поля сразу. */
+  const finalStep = isNew ? stepList.length - 1 : 0;
+  const at = (n) => !isNew || step === n;
+  /* «Цены» и «Сезоны» — те же экраны, что вкладки тарифа, и им нужна ширина
+     прежнего окна мастера: иначе сетка по числу гостей уезжает под край. */
+  const priceStep = Boolean(!form.forOperator && created && (step === 2 || step === 3));
+  const wideStep = priceStep || (form.forOperator && step === 3);
+  const requiredHint = step === 0 ? 'Введите название от 2 символов и код от 2 до 32 латинских букв, цифр, «_» или «-».'
+    : step === 1 ? 'Выберите договор партнёра.' : 'Выберите совместимые условия тарифа. Если справочник неполный, попросите диспетчера обновить его.';
+  const saveSteps = (steps, savePlan) => saveWizardSteps(steps.map((stepIndex) => ({
+    step: stepIndex,
+    save: () => (stepIndex === 2 ? pricesSave : seasonsSave).current?.() ?? false,
+  })), savePlan);
 
   return (
-    <div className={classes.overlay} onClick={onClose}>
-      <div className={classes.modal} onClick={e => e.stopPropagation()}>
+    <>
+      <DialogLayer onClose={closeGuard.requestClose} busy={busy}
+        backdropClassName={classes.overlay} className={`${classes.modal} ${classes.wizardModal}`}
+        labelledBy="tariff-form-title" style={wideStep ? { maxWidth: 1040 } : undefined}>
         <div className={classes.modalHeader}>
-          <div className={classes.modalTitle}>{isNew ? 'Новый тариф' : 'Редактировать план'}</div>
-          <button className={classes.closeBtn} onClick={onClose}>✕</button>
+          <div>
+            <div className={classes.modalEyebrow}>Тарифы гостиницы</div>
+            <h2 className={classes.modalTitle} id="tariff-form-title">{isNew ? 'Новый тариф' : 'Редактировать тариф'}</h2>
+            <div className={classes.modalSubtitle}>{form.forOperator ? 'Размещение по условиям договора партнёра' : 'Собственные цены и сезонные предложения'}</div>
+          </div>
+          <button className={classes.closeBtn} disabled={busy} aria-label="Закрыть мастер" onClick={closeGuard.requestClose}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          </button>
         </div>
-        {isNew && <WizardSteps step={step} />}
+        {isNew && <WizardSteps steps={stepList} current={step} hint={hints[step]} />}
 
-        <div className={classes.formGrid}>
-          {showWho && (<>
+        <div className={classes.wizardBody} ref={stepBody} tabIndex={-1} aria-label={isNew ? stepList[step] : 'Условия тарифа'}>
+        <fieldset className={classes.wizardFields} disabled={busy}>
+        {!priceStep && (
+        <div className={`${classes.formGrid} ${form.forOperator && step === 3 ? classes.reviewGrid : ''}`}>
+          {at(0) && (<>
+          <fieldset className={classes.typeChoice}>
+            <legend>Источник цен</legend>
+            <label className={!form.forOperator ? classes.typeChoiceActive : undefined}>
+              <input type="radio" name="tariff-type" checked={!form.forOperator} disabled={Boolean(created)} onChange={() => setCorporate(false)} />
+              <strong>Свой тариф</strong><span>Цены и сезоны задаёт гостиница</span>
+            </label>
+            <label className={form.forOperator ? classes.typeChoiceActive : undefined}>
+              <input type="radio" name="tariff-type" checked={form.forOperator} disabled={Boolean(created)} onChange={() => setCorporate(true)} />
+              <strong>По договору партнёра</strong><span>Цены, питание и НДС — из реестра</span>
+            </label>
+          </fieldset>
           <div className={classes.formGroup}>
-            <label>Название *</label>
+              <label htmlFor="tariff-name">Название *</label>
             <input
               className={classes.input}
+              id="tariff-name"
+              name="tariffName" autoComplete="off" spellCheck={false} data-autofocus=""
+              aria-invalid={showRequired && form.name.trim().length < 2}
               value={form.name}
               onChange={e => handleNameChange(e.target.value)}
               placeholder="Стандартный тариф"
             />
           </div>
           <div className={classes.formGroup}>
-            <label>Код *</label>
+            <label htmlFor="tariff-code">Код *</label>
             <input
               className={classes.input}
+              id="tariff-code"
+              name="tariffCode" autoComplete="off" spellCheck={false}
+              aria-invalid={showRequired && !/^[A-Z0-9_-]{2,32}$/.test(form.code)}
               value={form.code}
               onChange={e => handleCodeChange(e.target.value)}
               placeholder="STANDARD"
               style={{ fontFamily: 'monospace', letterSpacing: 0.5 }}
             />
+            <div className={classes.fieldHint}>Уникальный код тарифа — латинские буквы и цифры</div>
           </div>
           </>)}
-          {showMeal && (<>
+
+          {/* 5.3 · питание и его цена — только у своего тарифа: у договорного
+              питание задано срезом договора, а цена приходит из договора. */}
+          {!form.forOperator && at(1) && (<>
           <div className={classes.formGroup}>
             <label>Питание</label>
             <Select className={classes.input} value={form.mealPlan} onChange={e => set('mealPlan', e.target.value)}>
@@ -344,7 +443,8 @@ function RatePlanForm({ plan, allPlans, onSave, onDelete, onClose, saving, error
             </div>
           )}
           </>)}
-          {showWho && (<>
+
+          {at(0) && (<>
           <div className={classes.formGroup}>
             <label>Статус</label>
             <Select className={classes.input} value={form.isActive ? 'active' : 'inactive'} onChange={e => set('isActive', e.target.value === 'active')}>
@@ -352,102 +452,6 @@ function RatePlanForm({ plan, allPlans, onSave, onDelete, onClose, saving, error
               <option value="inactive">Неактивен</option>
             </Select>
           </div>
-
-          <div className={classes.formGroup} style={{ gridColumn: '1/-1' }}>
-            <label className={classes.checkRow}>
-              <input
-                type="checkbox"
-                checked={form.forOperator}
-                onChange={e => setCorporate(e.target.checked)}
-              />
-              <span>Корпоративный тариф партнёра</span>
-            </label>
-            <div className={classes.fieldHint}>
-              Для гостей партнёра. Работает после того, как партнёр сверит его с договором.
-            </div>
-          </div>
-
-          {form.forOperator && (
-            <>
-              <div className={classes.formGroup}>
-                <label>Партнёр *</label>
-                <Select className={classes.input} value={form.partnerId} onChange={e => setPartner(e.target.value)}>
-                  {partners.length !== 1 && <option value="">— выберите партнёра —</option>}
-                  {partners.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </Select>
-              </div>
-              <div className={classes.formGroup}>
-                <label>НДС</label>
-                <Select className={classes.input} value={form.vatRate} onChange={e => set('vatRate', e.target.value)}>
-                  <option value="">Без НДС</option>
-                  {VAT_RATES.map(r => <option key={r} value={String(r)}>{r}%</option>)}
-                </Select>
-              </div>
-              <div className={classes.formGroup}>
-                <label>Юрлицо партнёра</label>
-                <Select
-                  className={classes.input}
-                  value={form.partnerAccountId}
-                  onChange={e => set('partnerAccountId', e.target.value)}
-                  disabled={!partner}
-                >
-                  <option value="">Любое</option>
-                  {(partner?.accounts ?? []).map(a => (
-                    <option key={a.id} value={a.id}>{a.name}{a.inn ? ` (ИНН ${a.inn})` : ''}</option>
-                  ))}
-                </Select>
-              </div>
-              <div className={classes.formGroup}>
-                <label>Авиакомпания</label>
-                <Select
-                  className={classes.input}
-                  value={form.partnerCustomerId}
-                  onChange={e => set('partnerCustomerId', e.target.value)}
-                  disabled={!partner}
-                >
-                  <option value="">Любая</option>
-                  {(partner?.customers ?? []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </Select>
-              </div>
-              <div className={classes.formGroup} style={{ gridColumn: '1/-1' }}>
-                <label>Вид брони</label>
-                <Select className={classes.input} value={form.guestKind} onChange={e => set('guestKind', e.target.value)}>
-                  <option value="">Любой</option>
-                  {Object.entries(GUEST_KIND_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </Select>
-                {/* Правило выбора — словами, как его исполняет сервер
-                    (partner-tariff-match): иначе гостиница заведёт общий и
-                    частный тарифы и не поймёт, почему бронь ушла по частному. */}
-                <div className={classes.fieldHint}>
-                  Оставьте пустым — тариф подойдёт всем. Цены — без НДС, за номер за ночь.
-                </div>
-              </div>
-            </>
-          )}
-
-          {form.forOperator && (
-            <div className={classes.formGroup} style={{ gridColumn: '1/-1' }}>
-              <label>Договор с партнёром{contracts.length > 0 ? ' *' : ''}</label>
-              <Select
-                className={classes.input}
-                value={form.operatorContract}
-                onChange={e => set('operatorContract', e.target.value)}
-              >
-                <option value="">— выберите договор —</option>
-                {contracts.map(c => (
-                  <option key={c} value={c}>Договор {c}</option>
-                ))}
-              </Select>
-              <div className={classes.fieldHint}>
-                {/* 5.1 · пусто — не «сверять не с чем», а что делать: договоры
-                    приходят из Kars Avia, и пустой список значит, что копия
-                    ещё не пришла (её обновляет диспетчер кнопкой). */}
-                {contracts.length
-                  ? 'С ценами этого договора партнёр и будет сверять тариф.'
-                  : 'Договоры Kars Avia для вашей гостиницы ещё не пришли. Обратитесь к диспетчеру Kars Avia.'}
-              </div>
-            </div>
-          )}
 
           {!form.forOperator && parentOptions.length > 0 && (
             <div className={classes.formGroup} style={{ gridColumn: '1/-1' }}>
@@ -488,53 +492,215 @@ function RatePlanForm({ plan, allPlans, onSave, onDelete, onClose, saving, error
             <label>Описание</label>
             <textarea
               className={classes.textarea}
-              rows={3}
+              rows={2}
               value={form.description}
               onChange={e => set('description', e.target.value)}
             />
           </div>
           </>)}
-        </div>
 
-        {error && (
-          <div style={{ padding: '0 24px 12px', color: '#EF4444', fontSize: 13 }}>{error}</div>
+          {form.forOperator && at(1) && (
+            <div className={classes.formGroup} style={{ gridColumn: '1/-1' }}>
+              <label>Договор с партнёром *</label>
+              <Select
+                className={classes.input}
+                value={chosenContract ? chosenContract.partnerId + '|' + chosenContract.number : ''}
+                onChange={(e) => {
+                  const c = contracts.find((x) => x.partnerId + '|' + x.number === e.target.value);
+                  setForm((f) => reconcileSlice(c, partners.find((p) => p.id === c?.partnerId), {
+                    ...f,
+                    operatorContract: c?.number ?? '',
+                    partnerId: c?.partnerId ?? '',
+                    partnerAccountId: '',
+                    partnerCustomerId: '',
+                    guestKind: '',
+                    /* Питание — из выбранного договора: вариант, которого в нём
+                       нет, не посчитается никогда. */
+                    mealPlan: mealForContract(c, f.mealPlan),
+                  }));
+                }}
+              >
+                <option value="">— выберите договор —</option>
+                {contracts.map((c) => (
+                  <option key={c.partnerId + '|' + c.number} value={c.partnerId + '|' + c.number}>
+                    {'Договор ' + c.number + (c.account ? ' · ' + c.account.name : '') + (c.hasPrices ? '' : ' — цен нет')}
+                  </option>
+                ))}
+              </Select>
+              <div className={classes.fieldHint}>
+                {contracts.length
+                  ? 'Цены тарифа берутся из этого договора. Меняется договор в реестре — меняется и тариф.'
+                  : 'Договоры Kars Avia для вашей гостиницы ещё не пришли. Обратитесь к диспетчеру Kars Avia.'}
+              </div>
+            </div>
+          )}
+
+          {form.forOperator && at(2) && (
+            <>
+              <div className={classes.formGroup}>
+                <label>Юрлицо партнёра</label>
+                <Select className={classes.input} value={form.partnerAccountId} onChange={(e) => setSlice('partnerAccountId', e.target.value)}>
+                  {!chosenContract?.account && <option value="">Любое юрлицо</option>}
+                  {options.accounts.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}{a.inn ? ' (ИНН ' + a.inn + ')' : ''}</option>
+                  ))}
+                </Select>
+                <div className={classes.fieldHint}>{chosenContract?.account ? 'Юрлицо указано в договоре.' : 'Договор не ограничен одним юрлицом.'}</div>
+              </div>
+              <div className={classes.formGroup}>
+                <label>Авиакомпания</label>
+                <Select className={classes.input} value={form.partnerCustomerId} onChange={(e) => setSlice('partnerCustomerId', e.target.value)}>
+                  {options.anyCustomer && <option value="">Любая авиакомпания</option>}
+                  {options.customers
+                    .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </Select>
+              </div>
+              <div className={classes.formGroup}>
+                <label>Вид брони</label>
+                <Select className={classes.input} value={form.guestKind} onChange={(e) => setSlice('guestKind', e.target.value)}>
+                  {options.kinds.map((k) => <option key={k ?? 'any'} value={k ?? ''}>{k ? GUEST_KIND_LABELS[k] : 'Любой вид брони'}</option>)}
+                </Select>
+              </div>
+              <div className={classes.formGroup}>
+                <label>Питание *</label>
+                <Select className={classes.input} value={form.mealPlan} onChange={(e) => setSlice('mealPlan', e.target.value)}>
+                  {options.meals.map((m) => (
+                    <option key={m} value={m}>{MEAL_PLAN_LABELS[m] ?? m}</option>
+                  ))}
+                </Select>
+                <div className={classes.fieldHint}>
+                  {options.waiting ? 'Выберите ожидаемые условия. До прихода подходящих цен тариф не продаётся.' : 'Питание доступно для выбранной авиакомпании и вида брони. Его цена — из договора.'}
+                </div>
+              </div>
+              {(options.unresolvedAccount || options.unresolvedCustomer) && <div className={classes.formError} role="alert">
+                Юрлицо или авиакомпания договора отсутствует в справочнике партнёра. Попросите диспетчера обновить справочник.
+              </div>}
+            </>
+          )}
+
+          {form.forOperator && step === 3 && (
+            <div className={classes.reviewSummary}>
+              <div className={classes.reviewHeading}><div><span className={classes.reviewOverline}>Корпоративный тариф</span><h3>{form.name}</h3></div><code>{form.code}</code></div>
+              <dl className={classes.reviewFacts}>
+                <div><dt>Договор</dt><dd>№ {form.operatorContract}</dd></div>
+                <div><dt>Юрлицо</dt><dd>{partner?.accounts?.find((a) => a.id === form.partnerAccountId)?.name ?? chosenContract?.account?.name ?? 'Любое'}</dd></div>
+                <div><dt>Авиакомпания</dt><dd>{partner?.customers?.find((c) => c.id === form.partnerCustomerId)?.name ?? 'Любая'}</dd></div>
+                <div><dt>Вид брони</dt><dd>{form.guestKind ? GUEST_KIND_LABELS[form.guestKind] : 'Любой'}</dd></div>
+                <div><dt>Питание</dt><dd>{MEAL_PLAN_LABELS[form.mealPlan] ?? form.mealPlan}</dd></div>
+              </dl>
+            </div>
+          )}
+
+          {!form.forOperator && created && step === 4 && (
+            <OwnTariffCheck plan={created} form={form} />
+          )}
+        </div>
         )}
 
+        {form.forOperator && step === 3 && <section className={classes.reviewPrices} aria-label="Цены выбранного договора">
+          <div className={classes.reviewPricesTitle}><h3>Цены из договора</h3><span>Применяются автоматически после синхронизации</span></div>
+          <ContractTariffPreview
+          key={contractViewKey(form)} form={form} onStateChange={setPreviewState}
+        /></section>}
+
+        {/* Цены и сезоны остаются смонтированными, пока окно открыто: их
+            черновики живут в самих экранах, и переход по шагам не должен их
+            выбрасывать. Виден только текущий шаг. */}
+        {!form.forOperator && created && (
+          <>
+            <div className={classes.wizardEditor} style={{ display: step === 2 ? undefined : 'none' }}>
+              <StandardPrices plan={created} roomTypes={roomTypes} saveRef={pricesSave} />
+            </div>
+            <div className={classes.wizardEditor} style={{ display: step === 3 ? undefined : 'none' }}>
+              <Seasons plan={created} roomTypes={roomTypes} saveRef={seasonsSave} />
+            </div>
+          </>
+        )}
+
+        {error && (
+          <div className={classes.formError} role="alert">{error}</div>
+        )}
+        {showRequired && !canNext && <div className={classes.formError} role="alert">{requiredHint}</div>}
+        </fieldset>
+        </div>
+
         <div className={classes.modalFooter}>
-          {!isNew && (
-            <button className={classes.btnDelete} onClick={() => onDelete(plan.id)}>Удалить</button>
+          {!isNew && step === 0 && (
+            <button className={classes.btnDelete} disabled={busy} onClick={() => setConfirmDelete(true)}>Удалить</button>
+          )}
+          {step > 0 && (
+            <button className={classes.btnCancel} disabled={busy} onClick={() => setStep(step - 1)}>Назад</button>
           )}
           <div style={{ flex: 1 }} />
-          <button className={classes.btnCancel} onClick={onClose}>Отмена</button>
-          {isNew && step === 1 && (
-            <button className={classes.btnCancel} onClick={() => setStep(0)}>Назад</button>
-          )}
-          {isNew && step === 0 ? (
-            <button className={classes.btnSave} disabled={whoInvalid} onClick={() => setStep(1)}>Далее</button>
+          <button className={classes.btnCancel} disabled={busy} onClick={closeGuard.requestClose}>{created ? 'Закрыть' : 'Отмена'}</button>
+          {step < finalStep ? (
+            <span className={classes.actionGate} onClick={() => { if (!canNext && !busy) setShowRequired(true); }}>
+            <button
+              className={classes.btnSave}
+              disabled={!canNext || busy}
+              onClick={async () => {
+                setSavingStep(true);
+                try {
+                /* Первый шаг своего тарифа — создание: без id не покажешь ни
+                   цены, ни сезоны, а второго окна больше нет. */
+                if (!form.forOperator && isNew && step === 1 && !created) {
+                  const createdPlan = await onSave(form);
+                  if (createdPlan) {
+                    setCreated(createdPlan);
+                    /* id в форме: дальше «Далее»/«Готово» — это правка уже
+                       созданного тарифа, а не второй тариф. */
+                    setForm((f) => ({ ...f, id: createdPlan.id }));
+                    setStep(2);
+                  }
+                  return;
+                }
+                if (!form.forOperator && created && (step === 2 || step === 3)) {
+                  const result = await saveSteps([step]);
+                  if (!result.saved) return;
+                }
+                setStep(step + 1);
+                } finally { setSavingStep(false); }
+              }}
+            >
+              {busy ? 'Сохранение…' : priceStep ? 'Сохранить и далее' : 'Далее'}
+            </button>
+            </span>
           ) : (
-          <button
-            className={classes.btnSave}
-            disabled={
-              saving || !form.name || !form.code ||
-              // Договоров ещё нет — тариф можно завести заранее; сверять его будет не с чем, пока не придут.
-              (form.forOperator && contracts.length > 0 && !form.operatorContract) ||
-              (form.forOperator && partners.length > 0 && !form.partnerId)
-            }
-            onClick={() => onSave(form)}
-          >
-            {saving ? 'Сохранение...' : isNew ? 'Создать и перейти к ценам' : 'Сохранить'}
-          </button>
+            <button
+              className={classes.btnSave}
+              disabled={busy || !canFinish}
+              onClick={async () => {
+                /* «Готово» у своего тарифа тоже пишет форму: после создания его
+                   можно переименовать, вернувшись на первый шаг, — правка
+                   должна сохраниться, и тариф остаётся один. */
+                setSavingStep(true);
+                try {
+                  const result = await saveSteps(!form.forOperator && created ? [2, 3] : [], () => onSave(form));
+                  if (result.saved) onClose();
+                  else setStep(result.step);
+                } finally { setSavingStep(false); }
+              }}
+            >
+              {busy
+                ? 'Сохранение...'
+                : isNew
+                  ? (form.forOperator ? 'Создать тариф' : 'Готово')
+                  : 'Сохранить'}
+            </button>
           )}
         </div>
-      </div>
-    </div>
+      </DialogLayer>
+      {closeGuard.confirmation}
+      <ConfirmDialog open={confirmDelete} title="Удалить тариф?" message={`Тариф «${plan?.name ?? form.name}» будет удалён. Если он используется в бронированиях, система не позволит его удалить.`}
+        confirmLabel="Удалить тариф" danger onClose={() => setConfirmDelete(false)} onConfirm={() => onDelete(plan.id)} />
+    </>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OccupancyGrid — цена по числу гостей: категория × «на любое», 1, 2, …
 // ─────────────────────────────────────────────────────────────────────────────
-function OccupancyGrid({ roomTypes, occs, values, onChange }) {
+function OccupancyGrid({ roomTypes, occs, values, onChange, disabled = false }) {
   return (
     <div className={classes.occWrap}>
       <table className={classes.occTable}>
@@ -561,6 +727,7 @@ function OccupancyGrid({ roomTypes, occs, values, onChange }) {
                   <td key={o}>
                     <div className={classes.priceInputWrap}>
                       <NumberInput
+                        disabled={disabled}
                         className={classes.input}
                         min="0"
                         step="0.01"
@@ -592,7 +759,9 @@ function SavedMark({ at }) {
   );
 }
 
-function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
+function StandardPrices({ plan, roomTypes, saveRef }) {
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission('rate.update');
   const { data: standard = [], isLoading } = useStandardRates(plan.id);
   const save = useSetStandardRates();
   const occs = useMemo(() => occupancyColumns(plan, roomTypes), [plan, roomTypes]);
@@ -605,40 +774,9 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
 
   const [draft, setDraft] = useState(stdMap);
   const [error, setError] = useState(null);
-  const [filled, setFilled] = useState(null);
   /* 5.2 · на записи было непонятно, сохранилось ли: отметка — прямо у кнопки. */
   const [savedAt, setSavedAt] = useState(null);
-  useEffect(() => { setDraft(stdMap); setError(null); setFilled(null); }, [stdMap, plan.id]);
-
-  /* «Заполнить по договору» — только раскладка цен по полям, без сохранения.
-     Ставки свои, отвечает за них гостиница; подставить и записать за неё
-     значило бы расписаться её рукой. */
-  const docs = useMemo(() => planDocs(contractSheets, plan), [contractSheets, plan]);
-  const contractRows = useMemo(
-    () => (plan.forOperator && !plan.partnerId ? accommodationRows(contractSheets, plan.operatorContract) : []),
-    [contractSheets, plan.forOperator, plan.partnerId, plan.operatorContract],
-  );
-  const fillFromContract = () => {
-    if (plan.partnerId) {
-      /* Срез договора под условия тарифа (Э3): юрлицо, авиакомпания, вид
-         брони, питание — и число гостей по ячейкам. */
-      const periods = contractPeriods(docs, format(new Date(), 'yyyy-MM-dd'));
-      const res = sliceCells(docs, planSlice(plan, partners), roomTypes, periods.base);
-      setDraft(d => ({ ...d, ...res.prices }));
-      setFilled({ count: Object.keys(res.prices).length, skipped: res.skipped, uncovered: res.uncovered, periods, docs });
-      return;
-    }
-    const { prices, unmatched, uncovered } = matchContractRows(contractRows, roomTypes);
-    const keyed = Object.fromEntries(Object.entries(prices).map(([rtId, v]) => [priceKey(rtId, 0), v]));
-    setDraft(d => ({ ...d, ...keyed }));
-    setFilled({
-      count: Object.keys(prices).length,
-      skipped: unmatched.map((row) => ({ row, reason: 'не удалось сопоставить с категорией' })),
-      uncovered,
-      periods: null,
-    });
-  };
-  const canFill = plan.partnerId ? docs.length > 0 : contractRows.length > 0;
+  useEffect(() => { setDraft(stdMap); setError(null); }, [stdMap, plan.id]);
 
   const cells = useMemo(
     () => roomTypes.flatMap((rt) => occs.filter((o) => o === 0 || o <= (rt.maxOccupancy ?? o)).map((o) => [rt.id, o])),
@@ -647,7 +785,10 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
   const dirty = cells.some(([rt, o]) => (draft[priceKey(rt, o)] ?? '') !== (stdMap[priceKey(rt, o)] ?? ''));
 
   const handleSave = async () => {
+    if (!canEdit) return false;
     setError(null);
+    if (isLoading || save.isPending) return false;
+    if (!dirty) return true;
     const items = cells.map(([rt, o]) => ({
       roomTypeId: rt,
       occupancy: o,
@@ -656,11 +797,14 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
     try {
       await save.mutateAsync({ ratePlanId: plan.id, items });
       setSavedAt(new Date());
+      return true;
     } catch (err) {
       const msg = err?.response?.data?.message;
       setError(Array.isArray(msg) ? msg.join(', ') : (msg ?? err.message ?? 'Ошибка'));
+      return false;
     }
   };
+  useEffect(() => { if (saveRef) saveRef.current = handleSave; });
 
   return (
     <div>
@@ -675,6 +819,7 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
         <div className={classes.seasonsEmpty}>Нет категорий номеров. Создайте их в разделе «Номера».</div>
       ) : plan.partnerId ? (
         <OccupancyGrid
+          disabled={!canEdit}
           roomTypes={roomTypes}
           occs={occs}
           values={draft}
@@ -693,6 +838,7 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
               </div>
               <div className={classes.priceInputWrap}>
                 <NumberInput
+                  disabled={!canEdit}
                   className={classes.input}
                   min="0"
                   step="0.01"
@@ -706,53 +852,14 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
           ))}
         </div>
       )}
-      {filled && (
-        <div className={classes.fillReport}>
-          <div>
-            Подставлено цен из договора: <b>{filled.count}</b>
-            {filled.periods?.expired && (
-              <> — договор действовал по {fmtDay(lastValidTo(filled.docs))}, подставлены его последние цены</>
-            )}
-            . Проверьте и сохраните — записываются они только по вашей кнопке.
-          </div>
-          {/* Что НЕ легло — говорим сразу и поимённо. Молча пропущенная строка
-              договора это категория, которую посчитают не по договору. */}
-          <SkippedRows skipped={filled.skipped} />
-          {filled.periods?.seasons.length > 0 && (
-            <div>
-              В договоре есть цены на другие периоды (с{' '}
-              {filled.periods.seasons.map((s) => fmtDay(s.from)).join(', с ')}) — добавьте их на вкладке
-              «Сезоны» кнопкой «Сезоны по договору».
-            </div>
-          )}
-          {filled.uncovered.length > 0 && (
-            <div className={classes.fillWarn}>
-              В договоре нет цены для категорий:{' '}
-              {filled.uncovered.map(rt => rt.name).join(', ')}.
-            </div>
-          )}
-        </div>
-      )}
-      {error && <div style={{ padding: '8px 22px', color: '#DC2626', fontSize: 13 }}>{error}</div>}
-      {roomTypes.length > 0 && (
+      {error && <div className={classes.formError} role="alert">{error}</div>}
+      {canEdit && roomTypes.length > 0 && (
         <div className={classes.sectionActions}>
           <button className={classes.btnPrimary} onClick={handleSave} disabled={!dirty || save.isPending || isLoading}>
             {save.isPending ? 'Сохранение...' : 'Сохранить базовые цены'}
           </button>
           {dirty && <button className={classes.btnGhost} onClick={() => setDraft(stdMap)}>Сбросить</button>}
           {!dirty && savedAt && <SavedMark at={savedAt} />}
-          {plan.forOperator && (
-            <button
-              className={classes.btnGhost}
-              onClick={fillFromContract}
-              disabled={!canFill}
-              title={canFill
-                ? 'Подставить цены договора под условия этого тарифа'
-                : 'Партнёр не присылал цен по этому договору'}
-            >
-              Заполнить по договору
-            </button>
-          )}
           <span style={{ fontSize: 12, color: '#9CA3AF' }}>Пустое поле или 0 — без базовой цены</span>
         </div>
       )}
@@ -763,16 +870,13 @@ function StandardPrices({ plan, roomTypes, contractSheets, partners }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Seasons — named date ranges with a price per category
 // ─────────────────────────────────────────────────────────────────────────────
-function Seasons({ plan, roomTypes, contractSheets, partners }) {
+function Seasons({ plan, roomTypes, saveRef }) {
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission('rate.update');
   const { data: seasonRows = [], isLoading } = useSeasons(plan.id);
   const save = useReplaceSeasons();
   const [savedAt, setSavedAt] = useState(null);
-  const docs = useMemo(() => planDocs(contractSheets, plan), [contractSheets, plan]);
-  const contractSeasons = useMemo(
-    () => (plan.partnerId ? contractPeriods(docs, format(new Date(), 'yyyy-MM-dd')).seasons : []),
-    [docs, plan.partnerId],
-  );
-  const [fillNote, setFillNote] = useState(null);
+  const [removing, setRemoving] = useState(null);
 
   // Group flat rows back into seasons keyed by their identity.
   const initial = useMemo(() => {
@@ -814,37 +918,14 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
   };
   const removeSeason = (idx) => setList((l) => l.filter((_, i) => i !== idx));
 
-  /* Периоды договора (ДС с другой даты) — сезонами: цены среза на первый
-     день периода. Как и базовые цены — только раскладка, сохраняет человек. */
-  const fillSeasonsFromContract = () => {
-    const slice = planSlice(plan, partners);
-    const added = [];
-    for (const period of contractSeasons) {
-      const { prices } = sliceCells(docs, slice, roomTypes, period.from);
-      if (!Object.keys(prices).length) continue;
-      if (list.some((s) => s.dateFrom === period.from && s.dateTo === period.to)) continue;
-      added.push({
-        name: `По договору с ${fmtDay(period.from)}`,
-        color: SEASON_COLORS[(list.length + added.length) % SEASON_COLORS.length],
-        dateFrom: period.from,
-        dateTo: period.to,
-        sortOrder: list.length + added.length,
-        prices,
-      });
-    }
-    setList((l) => [...l, ...added]);
-    setFillNote(
-      added.length
-        ? `Добавлено сезонов по договору: ${added.length}. Проверьте и сохраните.`
-        : 'Новых периодов с ценами для этого тарифа в договоре нет.',
-    );
-  };
-
   const handleSave = async () => {
+    if (!canEdit) return false;
     setError(null);
+    if (isLoading || save.isPending) return false;
+    if (!dirty) return true;
     for (const s of list) {
-      if (!s.name.trim()) return setError('У каждого сезона должно быть название');
-      if (s.dateTo < s.dateFrom) return setError(`Сезон «${s.name}»: дата окончания раньше начала`);
+      if (!s.name.trim()) { setError('У каждого сезона должно быть название'); return false; }
+      if (s.dateTo < s.dateFrom) { setError(`Сезон «${s.name}»: дата окончания раньше начала`); return false; }
     }
     const payload = {
       ratePlanId: plan.id,
@@ -864,11 +945,14 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
     try {
       await save.mutateAsync(payload);
       setSavedAt(new Date());
+      return true;
     } catch (err) {
       const msg = err?.response?.data?.message;
       setError(Array.isArray(msg) ? msg.join(', ') : (msg ?? err.message ?? 'Ошибка'));
+      return false;
     }
   };
+  useEffect(() => { if (saveRef) saveRef.current = handleSave; });
 
   return (
     <div>
@@ -887,6 +971,7 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
             <div key={idx} className={classes.seasonCard}>
               <div className={classes.seasonCardHead}>
                 <input
+                  disabled={!canEdit}
                   type="color"
                   className={classes.colorInput}
                   value={s.color}
@@ -894,20 +979,22 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
                   title="Цвет в календаре"
                 />
                 <input
+                  disabled={!canEdit}
                   className={`${classes.input} ${classes.seasonNameInput}`}
                   value={s.name}
                   placeholder="Название сезона"
                   onChange={(e) => update(idx, { name: e.target.value })}
                 />
                 <div className={classes.seasonDates}>
-                  <DateInput className={classes.input} value={s.dateFrom} onChange={(e) => update(idx, { dateFrom: e.target.value })} style={{ width: 150 }} />
+                  <DateInput disabled={!canEdit} className={classes.input} value={s.dateFrom} onChange={(e) => update(idx, { dateFrom: e.target.value })} style={{ width: 150 }} />
                   <span>—</span>
-                  <DateInput className={classes.input} value={s.dateTo} onChange={(e) => update(idx, { dateTo: e.target.value })} style={{ width: 150 }} />
+                  <DateInput disabled={!canEdit} className={classes.input} value={s.dateTo} onChange={(e) => update(idx, { dateTo: e.target.value })} style={{ width: 150 }} />
                 </div>
-                <button className={classes.seasonRemove} onClick={() => removeSeason(idx)}>Удалить</button>
+                {canEdit && <button className={classes.seasonRemove} onClick={() => setRemoving(idx)}>Удалить</button>}
               </div>
               {plan.partnerId ? (
                 <OccupancyGrid
+                  disabled={!canEdit}
                   roomTypes={roomTypes}
                   occs={occs}
                   values={s.prices}
@@ -920,6 +1007,7 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
                     <label>{rt.name}</label>
                     <div className={classes.priceInputWrap}>
                       <NumberInput
+                        disabled={!canEdit}
                         className={classes.input}
                         min="0"
                         step="0.01"
@@ -938,15 +1026,13 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
         </div>
       )}
 
-      {error && <div style={{ padding: '8px 22px', color: '#DC2626', fontSize: 13 }}>{error}</div>}
+      {error && <div className={classes.formError} role="alert">{error}</div>}
+      <ConfirmDialog open={canEdit && removing !== null} title="Удалить сезон?" message={`Сезон «${list[removing]?.name || 'Без названия'}» будет убран из списка вместе с введёнными ценами. Изменение вступит в силу после сохранения сезонов.`}
+        confirmLabel="Удалить сезон" danger onClose={() => setRemoving(null)} onConfirm={() => removeSeason(removing)} />
 
-      {roomTypes.length > 0 && (
+      {canEdit && roomTypes.length > 0 && (
         <div className={classes.sectionActions}>
           <button className={classes.btnGhost} onClick={addSeason}>+ Добавить сезон</button>
-          {contractSeasons.length > 0 && (
-            <button className={classes.btnGhost} onClick={fillSeasonsFromContract}>Сезоны по договору</button>
-          )}
-          {fillNote && <span style={{ fontSize: 12, color: '#64748B' }}>{fillNote}</span>}
           <div style={{ flex: 1 }} />
           {dirty && <button className={classes.btnGhost} onClick={() => setList(initial)}>Отмена</button>}
           <button className={classes.btnPrimary} onClick={handleSave} disabled={!dirty || save.isPending || isLoading}>
@@ -962,50 +1048,6 @@ function Seasons({ plan, roomTypes, contractSheets, partners }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FillModal — apply one price to a date range (per-day overrides)
 // ─────────────────────────────────────────────────────────────────────────────
-/* 5.2 · Продолжение мастера: цены и сезоны — те же экраны, что вкладки тарифа.
-   Правило одно, и что заполнено в мастере, то и видно на вкладке. */
-function PlanWizard({ plan, roomTypes, contractSheets, partners, onClose }) {
-  const [step, setStep] = useState(2);
-  const { data: standard = [] } = useStandardRates(plan.id);
-  const priced = standard.filter((s) => Number(s.price) > 0).length;
-  return (
-    <div className={classes.overlay}>
-      <div className={classes.modal} style={{ maxWidth: 860 }} onClick={e => e.stopPropagation()}>
-        <div className={classes.modalHeader}>
-          <div className={classes.modalTitle}>Новый тариф · {plan.name}</div>
-          <button className={classes.closeBtn} onClick={onClose}>✕</button>
-        </div>
-        <WizardSteps step={step} />
-        <div style={{ padding: '0 24px 16px' }}>
-          {step === 2 && (
-            <StandardPrices plan={plan} roomTypes={roomTypes} contractSheets={contractSheets} partners={partners} />
-          )}
-          {step === 3 && (
-            <Seasons plan={plan} roomTypes={roomTypes} contractSheets={contractSheets} partners={partners} />
-          )}
-          {step === 4 && (
-            <div className={classes.formGroup}>
-              <div><b>{plan.name}</b> · {plan.code}</div>
-              <div>Для кого: {plan.forOperator ? `партнёр ${partners.find((p) => p.id === plan.partnerId)?.name ?? ''}` : 'все гости'}</div>
-              {plan.operatorContract && <div>Договор: {plan.operatorContract}</div>}
-              <div>Питание: {MEAL_PLAN_LABELS[plan.mealPlan] ?? plan.mealPlan}</div>
-              <div>{priced > 0 ? `Цен задано: ${priced}` : 'Цены не заданы — тариф не продаётся, пока их нет'}</div>
-            </div>
-          )}
-        </div>
-        <div className={classes.modalFooter}>
-          {step > 2 && <button className={classes.btnCancel} onClick={() => setStep(step - 1)}>Назад</button>}
-          <div style={{ flex: 1 }} />
-          {step < 4 ? (
-            <button className={classes.btnSave} onClick={() => setStep(step + 1)}>Далее</button>
-          ) : (
-            <button className={classes.btnSave} onClick={onClose}>Готово</button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function FillModal({ roomTypes, defaultFrom, defaultTo, onFill, onClose, saving, error }) {
   const [form, setForm] = useState({
@@ -1015,13 +1057,15 @@ function FillModal({ roomTypes, defaultFrom, defaultTo, onFill, onClose, saving,
     price: '',
   });
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const initial = useRef(formSignature(form));
+  const closeGuard = useModalCloseGuard({ onClose, busy: saving, dirty: formSignature(form) !== initial.current });
 
   return (
-    <div className={classes.overlay} onClick={onClose}>
-      <div className={classes.modal} style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+    <>
+      <DialogLayer title="Заполнить диапазон" onClose={closeGuard.requestClose} busy={saving} backdropClassName={classes.overlay} className={`${classes.modal} ${classes.wizardModal}`} style={{ maxWidth: 480 }}>
         <div className={classes.modalHeader}>
           <div className={classes.modalTitle}>Заполнить диапазон</div>
-          <button className={classes.closeBtn} onClick={onClose}>✕</button>
+          <button className={classes.closeBtn} aria-label="Закрыть окно" disabled={saving} onClick={closeGuard.requestClose}>✕</button>
         </div>
         <div className={classes.formGrid} style={{ gridTemplateColumns: '1fr' }}>
           <div className={classes.formGroup}>
@@ -1057,7 +1101,7 @@ function FillModal({ roomTypes, defaultFrom, defaultTo, onFill, onClose, saving,
         {error && <div style={{ padding: '0 24px 12px', color: '#EF4444', fontSize: 13 }}>{error}</div>}
         <div className={classes.modalFooter}>
           <div style={{ flex: 1 }} />
-          <button className={classes.btnCancel} onClick={onClose}>Отмена</button>
+          <button className={classes.btnCancel} disabled={saving} onClick={closeGuard.requestClose}>Отмена</button>
           <button
             className={classes.btnSave}
             disabled={saving || !form.roomTypeId || form.price === ''}
@@ -1066,8 +1110,9 @@ function FillModal({ roomTypes, defaultFrom, defaultTo, onFill, onClose, saving,
             {saving ? 'Применяется...' : 'Применить'}
           </button>
         </div>
-      </div>
-    </div>
+      </DialogLayer>
+      {closeGuard.confirmation}
+    </>
   );
 }
 
@@ -1075,6 +1120,8 @@ function FillModal({ roomTypes, defaultFrom, defaultTo, onFill, onClose, saving,
 // RateCalendar — month grid showing resolved prices (override → season → standard)
 // ─────────────────────────────────────────────────────────────────────────────
 function RateCalendar({ plan, roomTypes }) {
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission('rate.update');
   // Rolling window like the шахматка: a week before today, then forward.
   const [viewStart, setViewStart] = useState(() => subDays(TODAY, 7));
   const [daysCount, setDaysCount] = useState(14);
@@ -1166,12 +1213,14 @@ function RateCalendar({ plan, roomTypes }) {
   };
 
   const startEdit = (rtId, date) => {
+    if (!canEdit) return;
     const key = `${rtId}${SEP}${date}`;
     setPending(p => ({ ...p, [key]: p[key] ?? overrideMap[key] ?? '' }));
     setEditingCell({ rtId, date });
   };
 
   const commitCell = (rtId, date, value) => {
+    if (!canEdit) return;
     const key = `${rtId}${SEP}${date}`;
     const cleaned = value.trim();
     if (cleaned === '' || isNaN(Number(cleaned))) {
@@ -1204,6 +1253,7 @@ function RateCalendar({ plan, roomTypes }) {
   };
 
   const handleSave = async () => {
+    if (!canEdit) return;
     setSaveError(null);
     const items = Object.entries(pending).map(([key, priceStr]) => {
       const sepIdx = key.indexOf(SEP);
@@ -1225,6 +1275,7 @@ function RateCalendar({ plan, roomTypes }) {
   };
 
   const handleFill = async (data) => {
+    if (!canEdit) return;
     setFillError(null);
     try {
       await fillMutation.mutateAsync({ ...data, ratePlanId: plan.id, ...(occupancy ? { occupancy } : {}) });
@@ -1258,7 +1309,7 @@ function RateCalendar({ plan, roomTypes }) {
     <div>
       <div className={classes.sectionHint}>
         Календарь показывает итоговую цену каждого дня. <b style={{ color: '#1D4ED8' }}>Синим</b> — индивидуальная цена дня,
-        цветная полоса сверху — действует сезон, серым — базовая цена. Нажмите на ячейку, чтобы задать цену конкретного дня.
+        цветная полоса сверху — действует сезон, серым — базовая цена. {canEdit && 'Нажмите на ячейку, чтобы задать цену конкретного дня.'}
       </div>
 
       <div className={classes.calendarRoot}>
@@ -1309,7 +1360,7 @@ function RateCalendar({ plan, roomTypes }) {
               ))}
             </div>
           </div>
-          <div className={classes.planPanelActions}>
+          {canEdit && <div className={classes.planPanelActions}>
             {isDirty ? (
               <>
                 <button className={classes.btnPrimary} onClick={handleSave} disabled={bulkUpsert.isPending}>
@@ -1323,7 +1374,7 @@ function RateCalendar({ plan, roomTypes }) {
                 <button className={classes.btnGhost} onClick={() => setShowFill(true)} disabled={roomTypes.length === 0}>Заполнить диапазон</button>
               </>
             )}
-          </div>
+          </div>}
         </div>
 
         {saveError && (
@@ -1359,7 +1410,7 @@ function RateCalendar({ plan, roomTypes }) {
                   </div>
                   {dayStrs.map(d => {
                     const key = `${rt.id}${SEP}${d}`;
-                    const isEditing = editingCell?.rtId === rt.id && editingCell?.date === d;
+                    const isEditing = canEdit && editingCell?.rtId === rt.id && editingCell?.date === d;
                     const info = cellInfo(rt.id, d);
                     const hasPending = key in pending;
                     const dow = parseISO(d).getDay();
@@ -1376,7 +1427,7 @@ function RateCalendar({ plan, roomTypes }) {
                           isWe && classes.calCellWeekend,
                         ].filter(Boolean).join(' ')}
                         style={hasPending ? { background: '#FFFBEB' } : {}}
-                        onClick={() => !isEditing && startEdit(rt.id, d)}
+                        onClick={canEdit ? () => !isEditing && startEdit(rt.id, d) : undefined}
                         title={info.source === 'season' ? `Сезон: ${info.season?.name}` : undefined}
                       >
                         {info.source === 'season' && info.season?.color && (
@@ -1414,7 +1465,7 @@ function RateCalendar({ plan, roomTypes }) {
         )}
       </div>
 
-      {showFill && (
+      {canEdit && showFill && (
         <FillModal
           roomTypes={roomTypes}
           defaultFrom={fromStr}
@@ -1459,67 +1510,25 @@ function MonthPicker({ year, onYearChange, onSelect, onClose }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PlanPanel — sub-tabs: базовые цены / сезоны / календарь
+// PlanPanel — подтабы по типу тарифа: цены договора или свои цены и сезоны
 // ─────────────────────────────────────────────────────────────────────────────
-/* Статус сверки — первое, что должна видеть гостиница на корпоративном тарифе.
- *
- * «Не подтверждён» без причины — отказ, который нечем исполнить: звонить
- * диспетчеру и выяснять, какая строка не сошлась, это работа, которой не
- * должно быть. Поэтому причина показывается построчно, как её прислал
- * оператор. */
-function CorporateStatus({ plan }) {
-  const st = plan.operatorStatus;
-  if (!st) return null;
-  const notes = Array.isArray(plan.reviewNotes) ? plan.reviewNotes : [];
-  return (
-    <div className={`${classes.corpBanner} ${classes['corp_' + st.state]}`}>
-      <div className={classes.corpHead}>
-        <b>{STATE_LABEL[st.state] ?? st.state}</b>
-        {/* У подтверждённого причина совпадает с названием — второй раз не пишем. */}
-        {st.reason !== STATE_LABEL[st.state] && <span>{st.reason}</span>}
-      </div>
-      {plan.reviewedAt && (
-        <div className={classes.corpMeta}>
-          {plan.reviewedBy ? `${plan.reviewedBy}, ` : ''}
-          {format(parseISO(plan.reviewedAt), 'd MMM yyyy, HH:mm', { locale: ru })}
-          {plan.reviewDocuments ? ` · сверяли: ${plan.reviewDocuments}` : ''}
-        </div>
-      )}
-      {notes.length > 0 && (
-        <ul className={classes.corpNotes}>
-          {notes.map((n, i) => (
-            <li key={i}>
-              {/* Обе суммы в КОПЕЙКАХ — как всё в контракте с оператором.
-                  Держать «ожидали» в копейках, а «в тарифе» в рублях значило бы
-                  однажды показать расхождение в сто раз и не заметить. */}
-              {typeof n === 'string'
-                ? n
-                : `${n.categoryName ?? n.category ?? '—'}: ${
-                    n.expected != null ? `по договору ${fmtRub(n.expected / 100)} ₽` : 'нет цены в договоре'
-                  }${n.actual != null ? `, в тарифе ${fmtRub(n.actual / 100)} ₽` : ''}`}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
-  const [tab, setTab] = useState('standard');
+function PlanPanel({ plan, roomTypes, onEditPlan, partners, canEdit, onOpenContract, headingRef }) {
+  const [tab, setTab] = useState(plan.forOperator ? 'contract' : 'standard');
   const { data: seasons = [] } = useSeasons(plan.id);
   const seasonCount = useMemo(() => {
     const set = new Set(seasons.map((s) => `${s.sortOrder}|${s.name}|${day10(s.dateFrom)}|${day10(s.dateTo)}`));
     return set.size;
   }, [seasons]);
 
-  useEffect(() => { setTab('standard'); }, [plan.id]);
+  useEffect(() => {
+    setTab(plan.forOperator ? 'contract' : 'standard');
+  }, [plan.id, plan.forOperator]);
 
   return (
     <div className={classes.planPanel}>
       <div className={classes.planPanelHeader}>
         <div>
-          <div className={classes.planPanelTitle}>{plan.name}</div>
+          <h2 ref={headingRef} className={classes.planPanelTitle} tabIndex={-1}>{plan.name}</h2>
           <div className={classes.planPanelMeta}>
             <code>{plan.code}</code>
             {' · '}{MEAL_PLAN_LABELS[plan.mealPlan] ?? plan.mealPlan}
@@ -1527,6 +1536,12 @@ function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
             {plan.forOperator && ` · договор ${plan.operatorContract ?? '—'}`}
             {!plan.isActive && <span style={{ marginLeft: 8, color: '#EF4444' }}>Неактивен</span>}
           </div>
+          {/* Состояние корпоративного тарифа считает сервер по цене договора —
+              строка показывает его причины, своих слов экран не добавляет. */}
+          {plan.forOperator && <div className={classes.tariffStatus}>
+            {plan.operatorStatus?.applies ? 'Работает · цены из договора' : 'Ждёт цен по договору'}
+            {!plan.operatorStatus?.applies && plan.operatorStatus?.reason && <span>{plan.operatorStatus.reason}</span>}
+          </div>}
         </div>
         {plan.partnerId && (
           <div className={classes.planConditions}>
@@ -1537,25 +1552,39 @@ function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
             ))}
           </div>
         )}
-        <div className={classes.planPanelActions}>
-          <button className={classes.iconBtn} title="Редактировать план" onClick={onEditPlan}>
+        {(canEdit || onOpenContract) && <div className={classes.planPanelActions}>
+          {onOpenContract && <button type="button" className={classes.btnGhost} onClick={onOpenContract}>Открыть договор</button>}
+          {canEdit && <button className={classes.iconBtn} title="Редактировать план" onClick={onEditPlan}>
             <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
             </svg>
-          </button>
-        </div>
+          </button>}
+        </div>}
       </div>
 
       <div className={classes.subTabs}>
-        <button className={`${classes.subTab} ${tab === 'standard' ? classes.subTabActive : ''}`} onClick={() => setTab('standard')}>
-          Базовые цены
-        </button>
-        <button className={`${classes.subTab} ${tab === 'seasons' ? classes.subTabActive : ''}`} onClick={() => setTab('seasons')}>
-          Сезоны {seasonCount > 0 && <span className={classes.subTabBadge}>{seasonCount}</span>}
-        </button>
-        <button className={`${classes.subTab} ${tab === 'calendar' ? classes.subTabActive : ''}`} onClick={() => setTab('calendar')}>
-          Календарь
-        </button>
+        {plan.forOperator ? (
+          <>
+            <button className={[classes.subTab, tab === 'contract' && classes.subTabActive].filter(Boolean).join(' ')} onClick={() => setTab('contract')}>
+              Цены договора
+            </button>
+            <button className={[classes.subTab, tab === 'calendar' && classes.subTabActive].filter(Boolean).join(' ')} onClick={() => setTab('calendar')}>
+              Календарь
+            </button>
+          </>
+        ) : (
+          <>
+            <button className={[classes.subTab, tab === 'standard' && classes.subTabActive].filter(Boolean).join(' ')} onClick={() => setTab('standard')}>
+              Базовые цены
+            </button>
+            <button className={[classes.subTab, tab === 'seasons' && classes.subTabActive].filter(Boolean).join(' ')} onClick={() => setTab('seasons')}>
+              Сезоны {seasonCount > 0 && <span className={classes.subTabBadge}>{seasonCount}</span>}
+            </button>
+            <button className={[classes.subTab, tab === 'calendar' && classes.subTabActive].filter(Boolean).join(' ')} onClick={() => setTab('calendar')}>
+              Календарь
+            </button>
+          </>
+        )}
       </div>
 
       {plan.parentRatePlanId && (
@@ -1564,17 +1593,140 @@ function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
         </div>
       )}
 
-      {plan.forOperator && <CorporateStatus plan={plan} />}
+      {plan.forOperator && tab === 'contract' && <ContractPricesTab key={contractViewKey(plan)} plan={plan} />}
+      {plan.forOperator && tab === 'calendar' && <ContractCalendar key={contractViewKey(plan)} plan={plan} />}
+      {!plan.forOperator && tab === 'standard' && <StandardPrices plan={plan} roomTypes={roomTypes} />}
+      {!plan.forOperator && tab === 'seasons' && <Seasons plan={plan} roomTypes={roomTypes} />}
+      {!plan.forOperator && tab === 'calendar' && <RateCalendar plan={plan} roomTypes={roomTypes} />}
+    </div>
+  );
+}
 
-      {tab === 'standard' && (
-        <StandardPrices plan={plan} roomTypes={roomTypes} contractSheets={contractSheets} partners={partners} />
-      )}
-      {tab === 'seasons' && (
-        <Seasons plan={plan} roomTypes={roomTypes} contractSheets={contractSheets} partners={partners} />
-      )}
-      {tab === 'calendar' && (
-        <RateCalendar plan={plan} roomTypes={roomTypes} />
-      )}
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Э6 · Цены договора с оператором (11.11.2026).
+ *
+ * Гостиница видит, по какой цене её посчитает оператор, — и не узнаёт об этом
+ * из акта задним числом. Цена берётся из реестра договоров Kars Avia и здесь
+ * только показывается: тариф по договору цен не вводит — он их берёт.
+ *
+ * Договор без приложения цен виден честно («цен нет»): тариф по нему завести
+ * можно, он начнёт работать, когда цены придут.
+ * ───────────────────────────────────────────────────────────────────────── */
+const contractKey = (partnerId, number) => `${partnerId}|${number?.trim() ?? ''}`;
+
+function OperatorContractPrices({ contracts, plans, partners, onCreatePlan, onOpenPlan, canEdit,
+  openedContracts, onToggleContract, pinnedContract, onSearchChange, summaryRef }) {
+  const [search, setSearch] = useState('');
+  const [shownSlice, setShownSlice] = useState(null);
+  const needle = search.trim().toLocaleLowerCase('ru-RU');
+  const matchesSearch = (c) => [c.number, c.account?.name].some((v) => v?.toLocaleLowerCase('ru-RU').includes(needle));
+  const visible = contracts.filter((c) => matchesSearch(c) || contractKey(c.partnerId, c.number) === pinnedContract);
+  const pinnedOutsideSearch = visible.some((c) => !matchesSearch(c));
+  const customerName = (partner, code) =>
+    (partner?.customers ?? []).find((c) => c.code === code)?.name ?? code ?? 'Все авиакомпании';
+  const sliceLabel = (partner, s) =>
+    [
+      customerName(partner, s.customer),
+      s.guestKind ? GUEST_KIND_SHORT[s.guestKind] : null,
+      MEAL_PLAN_SHORT[s.mealPlan] ?? s.mealPlan,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+  if (!contracts.length) return <div className={classes.emptyState}>
+    <div className={classes.emptyTitle}>Договоров пока нет</div>
+    <div className={classes.emptyText}>Договоры появятся после синхронизации с Kars Avia.</div>
+  </div>;
+
+  return (
+    <div className={classes.sectionCard}>
+      <div className={classes.contractRegistryHead}>
+        <div className={classes.emptyHint}>Выберите договор и условия. Цены обновляются из реестра Kars Avia.</div>
+        {(contracts.length > 3 || search) && <input className={classes.input} type="search" aria-label="Поиск договора по номеру или юрлицу" placeholder="Номер договора или юрлицо" value={search} onChange={(e) => {
+          setSearch(e.target.value);
+          onSearchChange();
+        }} />}
+      </div>
+      {pinnedOutsideSearch && <div className={classes.contractNotice}>Договор открыт из тарифа. Поисковый запрос сохранён.</div>}
+      {visible.length === 0 && <div className={classes.contractNotice}>Договоры не найдены. Измените поисковый запрос.</div>}
+      {visible.map((c) => {
+        const key = contractKey(c.partnerId, c.number);
+        const isOpen = openedContracts.get(key) ?? Boolean(c.isPrimary || contracts.length === 1);
+        const partner = partners.find((p) => p.id === c.partnerId) ?? null;
+        const sliceOfPlan = (s) =>
+          planForSlice(
+            plans,
+            {
+              account: c.account,
+              customer: s.customer ? { code: s.customer, name: customerName(partner, s.customer) } : null,
+              guestKind: s.guestKind,
+              mealPlan: s.mealPlan,
+            },
+            partner,
+            c.number,
+          );
+        return (
+          <details key={key} className={classes.contractGroup} open={isOpen}>
+            <summary ref={key === pinnedContract ? summaryRef : undefined} className={classes.contractGroupHead} onClick={(event) => {
+              event.preventDefault();
+              onToggleContract(key, !isOpen);
+            }}>
+              <b>Договор {c.number}</b>
+              {c.account && <span>{c.account.name}</span>}
+              <span>
+                {c.signedAt ? 'с ' + fmtDay(c.signedAt) : ''}
+                {c.expiresAt ? ' по ' + fmtDay(c.expiresAt) : ''}
+              </span>
+              <span>{c.documents} документов</span>
+              {c.isPrimary && <span className={classes.rowChip}>Рабочий</span>}
+              {c.state === 'ARCHIVED' && <span className={classes.rowChip}>Архив</span>}
+              <span className={classes.contractState}>{c.hasPrices ? 'Цены доступны' : 'Ждёт цен'}</span>
+            </summary>
+            {!c.hasPrices ? (
+              <div className={classes.contractEmpty}>
+                <div className={classes.emptyHint}>{contractAvailabilityText(c)}</div>
+                {canEdit && <button className={classes.btnGhost} onClick={() => onCreatePlan(c, null)}>Создать тариф по договору</button>}
+              </div>
+            ) : (
+              <ul className={classes.sliceList}>
+                {c.slices.map((s) => {
+                  const plan = sliceOfPlan(s);
+                  const sliceKey = [key, s.customer, s.guestKind, s.mealPlan].join('|');
+                  const previewForm = {
+                    partnerId: c.partnerId, operatorContract: c.number,
+                    partnerAccountId: partner?.accounts?.find((a) => a.code === c.account?.code)?.id ?? '',
+                    partnerCustomerId: partner?.customers?.find((a) => a.code === s.customer)?.id ?? '',
+                    guestKind: s.guestKind ?? '', mealPlan: s.mealPlan,
+                  };
+                  const missingDirectory = (s.customer && !previewForm.partnerCustomerId) || (c.account && !previewForm.partnerAccountId);
+                  return (
+                    <li key={s.customer + '|' + s.guestKind + '|' + s.mealPlan}>
+                      <div className={classes.sliceSummary}>
+                      <span>{sliceLabel(partner, s)}</span>
+                      <div className={classes.sliceActions}>
+                      <button className={classes.btnGhost} disabled={Boolean(missingDirectory)} aria-expanded={shownSlice === sliceKey} onClick={() => setShownSlice(shownSlice === sliceKey ? null : sliceKey)}>{shownSlice === sliceKey ? 'Скрыть цены' : 'Посмотреть цены'}</button>
+                      {plan ? (
+                        <>
+                          <span className={classes.sliceOk}>{plan.name}</span>
+                          <button type="button" className={classes.btnGhost} onClick={() => onOpenPlan(plan.id)}>Открыть тариф</button>
+                        </>
+                      ) : canEdit && (
+                        <button className={classes.btnGhost} disabled={Boolean(missingDirectory)} onClick={() => onCreatePlan(c, s)}>
+                          Завести тариф
+                        </button>
+                      )}
+                      </div>
+                      </div>
+                      {missingDirectory && <div className={classes.fieldHint}>Для проверки цен диспетчеру нужно обновить справочник партнёра.</div>}
+                      {shownSlice === sliceKey && <div className={classes.slicePreview}><ContractTariffPreview form={previewForm} /></div>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </details>
+        );
+      })}
     </div>
   );
 }
@@ -1582,287 +1734,169 @@ function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Tariffs (main)
 // ─────────────────────────────────────────────────────────────────────────────
-/* ─────────────────────────────────────────────────────────────────────────────
- * Э6 · Цены договора с оператором.
- *
- * Гостиница видит, по какой цене её посчитает оператор, — и не узнаёт об этом
- * из акта задним числом. Только чтение, и это не ограничение интерфейса:
- * договор подписан двумя, и править его снимок в одностороннем порядке
- * нельзя. Свои тарифы гостиница ведёт рядом, как вела.
- *
- * Расчёт брони по этому списку НЕ идёт: PMS считает по своим тарифам. Чтобы
- * оператор считался по договору, заводится отдельный корпоративный тариф.
- * ───────────────────────────────────────────────────────────────────────── */
-function OperatorContractPrices({ partners, plans, roomTypes, onCreatePlans, creating, error }) {
-  const { data, isLoading, isError } = useOperatorContractPrices();
-  const sheets = useMemo(() => data ?? [], [data]);
 
-  /* Договор — единица разговора с гостиницей: документы (договор и ДС) и
-     тарифы, которые он просит завести, — вместе. */
-  const groups = useMemo(() => {
-    const map = new Map();
-    for (const sh of sheets) {
-      const k = `${sh.partnerId ?? ''}|${sh.contractNumber}|${sh.account?.code ?? ''}`;
-      if (!map.has(k)) {
-        map.set(k, { key: k, partnerId: sh.partnerId, contractNumber: sh.contractNumber, account: sh.account, sheets: [] });
-      }
-      map.get(k).sheets.push(sh);
-    }
-    for (const g of map.values()) g.sheets.sort((x, y) => String(y.validFrom).localeCompare(String(x.validFrom)));
-    return [...map.values()];
-  }, [sheets]);
-  const rtName = useMemo(() => new Map(roomTypes.map((rt) => [rt.id, rt.name])), [roomTypes]);
-
-  if (isLoading) return null;
-  if (isError) {
-    return (
-      <div className={classes.sectionCard}>
-        <div className={classes.sectionTitle}>Цены по договору с партнёром</div>
-        <div className={classes.emptyHint}>Не удалось загрузить — попробуйте обновить страницу.</div>
-      </div>
-    );
-  }
-  if (!sheets.length) {
-    return (
-      <div className={classes.sectionCard}>
-        <div className={classes.sectionTitle}>Цены по договору с партнёром</div>
-        <div className={classes.emptyHint}>
-          Договорных цен пока нет. Они появятся здесь, когда партнёр заведёт
-          ценовое приложение к договору с вами.
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className={classes.sectionCard}>
-      <div className={classes.sectionTitle}>Цены по договору с партнёром</div>
-      <div className={classes.emptyHint}>
-        Так вас посчитает партнёр. Цены ведутся в его реестре договоров и здесь
-        только показываются; ваши тарифы — выше. Строка договора — это номер ×
-        число гостей × питание × для кого: каждый такой срез — отдельный тариф.
-      </div>
-      {error && <div className={classes.fillWarn} style={{ margin: '8px 0' }}>{error}</div>}
-      {groups.map((g) => (
-        <div key={g.key} className={classes.contractGroup}>
-          <div className={classes.contractGroupHead}>
-            <b>Договор {g.contractNumber}</b>
-            {g.account && <span>{g.account.name}</span>}
-          </div>
-          <ContractSliceList
-            group={g}
-            partner={partners.find((p) => p.id === g.partnerId) ?? null}
-            plans={plans}
-            onCreate={onCreatePlans}
-            creating={creating}
-          />
-          {g.sheets.map((sh) => (
-            <div key={sh.id} className={classes.contractSheet}>
-              <div className={classes.contractHead}>
-                <b>{sh.amendmentNumber ? sh.amendmentNumber : 'Сам договор'}</b>
-                <span>
-                  {sh.service === 'MEAL' ? 'Питание' : 'Проживание'}
-                  {' · с '}
-                  {format(parseISO(sh.validFrom), 'd MMM yyyy', { locale: ru })}
-                  {sh.validTo
-                    ? ` по ${format(parseISO(sh.validTo), 'd MMM yyyy', { locale: ru })}`
-                    : ' — бессрочно'}
-                  {sh.vatRate != null ? ` · НДС ${sh.vatRate}%` : ' · без НДС'}
-                </span>
-              </div>
-              <table className={classes.contractTable}>
-                <tbody>
-                  {(sh.rows ?? []).map((r, i) => (
-                    <tr key={i}>
-                      <td>
-                        <div>{sh.service === 'MEAL' ? (MEAL_KIND_LABELS[r.mealKind] ?? r.mealKind ?? '—') : rowLabel(r)}</div>
-                        <RowChips row={r} rtName={rtName} meal={sh.service === 'MEAL'} />
-                      </td>
-                      <td>
-                        {/* «По запросу» — не ноль: цена есть, но называется в
-                            переписке. Ноль читался бы как «бесплатно». */}
-                        {r.onRequest || r.priceNet == null
-                          ? 'по запросу'
-                          : `${fmtRub(r.priceNet / 100)} ₽${r.perPerson ? ' за место' : ''}`}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/* Измерения строки договора — мелкими метками под названием. Категории
-   гостиницы, к которым строка относится, — последней: «нет такой категории»
-   это то, что гостинице стоит увидеть первым делом. */
-function RowChips({ row, rtName, meal }) {
-  const chips = [];
-  if (!meal) {
-    if (row.guests) chips.push(`на ${occupancyLabel(row.guests)}`);
-    if (row.perPerson) chips.push('за место');
-    if (row.mealPlan && row.mealPlan !== 'NONE') chips.push(MEAL_PLAN_SHORT[row.mealPlan] ?? row.mealPlan);
-  }
-  if (row.audienceLabel) chips.push(row.audienceLabel);
-  if (row.customer) chips.push(row.customer.name);
-  const cats = Array.isArray(row.categoryIds) ? row.categoryIds : null;
-  return (
-    <div className={classes.rowChips}>
-      {chips.map((c) => <span key={c} className={classes.rowChip}>{c}</span>)}
-      {!meal && cats && (cats.length
-        ? <span className={classes.rowCats}>→ {cats.map((id) => rtName.get(id) ?? 'категория удалена').join(', ')}</span>
-        : <span className={classes.rowNoCat}>такой категории у гостиницы нет</span>)}
-    </div>
-  );
-}
-
-/* Тарифы, которые просит договор: по одному на срез (авиакомпания × вид
-   брони × питание). Заводятся БЕЗ цен — цены подставляет «Заполнить по
-   договору» в каждом, а сохраняет гостиница сама. */
-function ContractSliceList({ group, partner, plans, onCreate, creating }) {
-  const slices = useMemo(
-    () => contractSlices(group.sheets.filter((s) => s.service === 'ACCOMMODATION')),
-    [group],
-  );
-  if (!slices.length) return null;
-  const rows = slices.map((s) => {
-    let problem = null;
-    if (!partner) problem = 'партнёр не найден';
-    else if (s.account && !partner.accounts?.some((a) => a.code === s.account.code)) problem = 'юрлица нет в справочнике партнёра';
-    else if (s.customer && !partner.customers?.some((c) => c.code === s.customer.code)) problem = 'авиакомпании нет в справочнике партнёра';
-    return { s, plan: problem ? null : planForSlice(plans, s, partner, group.contractNumber), problem };
-  });
-  const missing = rows.filter((x) => !x.plan && !x.problem);
-  return (
-    <div className={classes.sliceBox}>
-      <div className={classes.sliceHead}>Тарифы по договору</div>
-      <ul className={classes.sliceList}>
-        {rows.map(({ s, plan, problem }) => (
-          <li key={s.key}>
-            <span>{sliceName(s)}</span>
-            <span className={classes.sliceRows}>{s.rows} стр.</span>
-            {plan
-              ? <span className={classes.sliceOk}>тариф «{plan.name}»</span>
-              : problem
-                ? <span className={classes.rowNoCat}>{problem}</span>
-                : <span className={classes.sliceMissing}>тарифа нет</span>}
-          </li>
-        ))}
-      </ul>
-      {missing.length > 0 && (
-        <div className={classes.sliceActions}>
-          <button
-            className={classes.btnGhost}
-            disabled={creating}
-            onClick={() => onCreate(group, missing.map((x) => x.s))}
-          >
-            {creating ? 'Заводим…' : `Завести недостающие тарифы (${missing.length})`}
-          </button>
-          <span className={classes.fieldHint}>
-            Цены не заполнятся сами: откройте тариф и нажмите «Заполнить по договору».
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ИНСТРУКЦИЯ: КОРПОРАТИВНЫЕ ТАРИФЫ ПО ДОГОВОРУ (30.09.2026, Э10).
- *
- * Гостиница, которую партнёр только что пригласил в кабинет, видит «Тарифы»
- * впервые. Порядок действий — здесь же, где они делаются, а не в отдельном
- * документе, который никто не откроет. Свёрнута после первого прочтения:
- * постоянный текст над рабочим экраном перестают читать. */
-function PartnerTariffGuide() {
-  const KEY = 'pms.tariffGuide.closed';
-  const [open, setOpen] = useState(() => {
-    try { return localStorage.getItem(KEY) !== '1'; } catch { return true; }
-  });
-  const toggle = (e) => {
-    const next = e.currentTarget.open;
-    setOpen(next);
-    try { localStorage.setItem(KEY, next ? '0' : '1'); } catch { /* приватный режим */ }
-  };
-  return (
-    <details className={classes.guide} open={open} onToggle={toggle}>
-      <summary>Как завести тариф по договору</summary>
-      <ol>
-        <li>Договор присылает партнёр — он внизу страницы, в «Цены по договору».</li>
-        <li>Нажмите <b>«Завести недостающие тарифы»</b>.</li>
-        <li>Откройте тариф, нажмите <b>«Заполнить по договору»</b> и сохраните.</li>
-        <li>Партнёр сверит тариф и подтвердит. Без этого тариф не работает.</li>
-        <li>Поменяли цены — партнёр сверяет заново.</li>
-      </ol>
-    </details>
-  );
-}
+const SECTION_LABELS = { plans: 'Тарифы', contracts: 'Договоры партнёра' };
+const EMPTY_CONTRACTS = [];
 
 function Tariffs() {
-  const { data: plans = [], isLoading } = useRatePlans();
-  const { data: roomTypes = [] } = useRoomTypes();
+  const { hasPermission } = useAuth();
+  const canEdit = hasPermission('rate.update');
+  const planQuery = useRatePlans();
+  const roomQuery = useTariffRoomTypes();
+  const { data: plans = [], isLoading } = planQuery;
+  const { data: roomTypes = [] } = roomQuery;
   const createPlan = useCreateRatePlan();
   const updatePlan = useUpdateRatePlan();
   const deletePlan = useDeleteRatePlan();
 
-  const { data: contractSheets = [] } = useOperatorContractPrices();
-  const { data: partners = [] } = usePartners();
-  const contracts = useMemo(
-    () => [...new Set(contractSheets.map((s) => s.contractNumber))].sort(),
-    [contractSheets],
-  );
+  /* Договоры из реестра Kars Avia: договор без цен тоже в списке — по нему
+     тариф заводится и ждёт приложения. */
+  const contractQuery = useContracts();
+  const partnerQuery = usePartners();
+  const { data: contracts = EMPTY_CONTRACTS } = contractQuery;
+  const { data: partners = [] } = partnerQuery;
 
+  const [activeSection, setActiveSection] = useState('plans');
+  const [openedContracts, setOpenedContracts] = useState(() => new Map());
+  const [pinnedContract, setPinnedContract] = useState(null);
   const [selectedPlanId, setSelectedPlanId] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [formData, setFormData] = useState(null);
+  /* Срез договора, у которого нажали «Завести тариф»: мастер откроется с уже
+     выбранными договором и срезом. */
+  const [prefill, setPrefill] = useState(null);
   const [formError, setFormError] = useState(null);
-  const [wizardPlanId, setWizardPlanId] = useState(null);
-  const wizardPlan = plans.find((p) => p.id === wizardPlanId) ?? null;
+
+  const tabId = useId();
+  const scrollRoot = useRef(null);
+  const tabs = useRef({});
+  const planHeading = useRef(null);
+  const contractSummary = useRef(null);
+  const scrollPositions = useRef({ plans: 0, contracts: 0 });
+  const navigation = useRef(null);
 
   const selectedPlan = plans.find(p => p.id === selectedPlanId) ?? plans[0] ?? null;
+  const selectedContract = selectedPlan?.forOperator && selectedPlan.partnerId && selectedPlan.operatorContract?.trim()
+    ? contracts.find((c) => contractKey(c.partnerId, c.number) === contractKey(selectedPlan.partnerId, selectedPlan.operatorContract))
+    : null;
 
-  const openNew  = () => { setFormError(null); setFormData(null); setShowForm(true); };
-  const openEdit = (plan) => { setFormError(null); setFormData(plan); setShowForm(true); };
+  // Начальное раскрытие определяется при появлении договора. Поздние
+  // изменения состава реестра не закрывают уже открытый предпросмотр.
+  useLayoutEffect(() => {
+    setOpenedContracts((current) => {
+      let next = current;
+      for (const c of contracts) {
+        const key = contractKey(c.partnerId, c.number);
+        if (next.has(key)) continue;
+        if (next === current) next = new Map(current);
+        next.set(key, Boolean(c.isPrimary || contracts.length === 1));
+      }
+      return next;
+    });
+  }, [contracts]);
+
+  const switchSection = (section, focus = 'tab') => {
+    if (section === activeSection) {
+      if (focus === 'tab') tabs.current[section]?.focus({ preventScroll: true });
+      return;
+    }
+    scrollPositions.current[activeSection] = scrollRoot.current?.scrollTop ?? 0;
+    navigation.current = focus;
+    setActiveSection(section);
+  };
+
+  useLayoutEffect(() => {
+    const root = scrollRoot.current;
+    const focus = navigation.current;
+    if (!root || !focus) return;
+    navigation.current = null;
+    const target = focus === 'contract' ? contractSummary.current : focus === 'plan' ? planHeading.current : null;
+    if (target) {
+      const top = target.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      root.scrollTop = Math.max(0, root.scrollTop + top - 12);
+      target.focus({ preventScroll: true });
+    } else {
+      root.scrollTop = scrollPositions.current[activeSection];
+      tabs.current[activeSection]?.focus({ preventScroll: true });
+    }
+  }, [activeSection]);
+
+  const handleTabKey = (event) => {
+    const other = activeSection === 'plans' ? 'contracts' : 'plans';
+    const next = { ArrowLeft: other, ArrowRight: other, Home: 'plans', End: 'contracts' }[event.key];
+    if (typeof next !== 'string') return;
+    event.preventDefault();
+    switchSection(next);
+  };
+
+  const setContractOpen = (key, open) => setOpenedContracts((current) => new Map(current).set(key, open));
+  const openContract = (contract) => {
+    const key = contractKey(contract.partnerId, contract.number);
+    setPinnedContract(key);
+    setContractOpen(key, true);
+    switchSection('contracts', 'contract');
+  };
+  const openPlan = (id) => {
+    setSelectedPlanId(id);
+    switchSection('plans', 'plan');
+  };
+
+  const openNew  = () => { if (!canEdit) return; setFormError(null); setFormData(null); setPrefill(null); setShowForm(true); };
+  const openEdit = (plan) => { if (!canEdit) return; setFormError(null); setFormData(plan); setPrefill(null); setShowForm(true); };
+  const openForSlice = (contract, slice) => {
+    if (!canEdit) return;
+    setFormError(null);
+    setFormData(null);
+    setPrefill({ contract, slice });
+    setShowForm(true);
+  };
+
+  /* Один сборщик тела для всех путей: поля цен и питания уходят только у
+     своего тарифа, у корпоративного их нет вовсе (цены — из договора). */
+  const payloadOf = (form) => ({
+    code: form.code,
+    name: form.name,
+    description: form.description || null,
+    mealPlan: form.mealPlan,
+    isActive: form.isActive,
+    forOperator: form.forOperator,
+    parentRatePlanId: form.forOperator ? null : (form.parentRatePlanId || null),
+    priceModifierType: !form.forOperator && form.parentRatePlanId ? form.priceModifierType : undefined,
+    priceModifierValue:
+      !form.forOperator && form.parentRatePlanId ? (form.priceModifierValue ?? 0) : undefined,
+    ...(form.forOperator
+      ? {
+          operatorContract: form.operatorContract || null,
+          partnerId: form.partnerId || undefined,
+          partnerAccountId: form.partnerAccountId || null,
+          partnerCustomerId: form.partnerCustomerId || null,
+          guestKind: form.guestKind || null,
+        }
+      : { operatorContract: null, ...mealPayload(form) }),
+  });
 
   const handleSave = async (form) => {
+    if (!canEdit) return false;
     setFormError(null);
-    const payload = {
-      code:               form.code,
-      name:               form.name,
-      description:        form.description || undefined,
-      mealPlan:           form.mealPlan,
-      ...mealPayload(form),
-      isActive:           form.isActive,
-      parentRatePlanId:   form.forOperator ? null : (form.parentRatePlanId || undefined),
-      priceModifierType:  form.parentRatePlanId ? form.priceModifierType  : undefined,
-      priceModifierValue: form.parentRatePlanId ? (form.priceModifierValue ?? 0) : undefined,
-      forOperator:        form.forOperator,
-      operatorContract:   form.forOperator ? (form.operatorContract || null) : null,
-      /* Условия тарифа партнёра. Пустое — «для любого»; без партнёра всё
-         обнуляется на сервере. partnerId не шлём пустым: без него сервер
-         по старому признаку «для оператора» берёт Kars Avia. */
-      ...(form.forOperator
-        ? {
-            partnerId:         form.partnerId || undefined,
-            partnerAccountId:  form.partnerAccountId || null,
-            partnerCustomerId: form.partnerCustomerId || null,
-            guestKind:         form.guestKind || null,
-            vatRate:           form.vatRate !== '' ? Number(form.vatRate) : null,
-          }
-        : {}),
-    };
+    /* id в форме — уже созданный тариф (свой тариф создаётся до шагов «Цены» и
+       «Сезоны»): сохранение после этого — правка, а не второй тариф. */
+    const planId = form.id || formData?.id;
     try {
-      if (formData?.id) {
-        await updatePlan.mutateAsync({ id: formData.id, payload });
+      if (planId) {
+        const updated = await updatePlan.mutateAsync({ id: planId, payload: payloadOf(form) });
+        setShowForm(false);
+        openPlan(updated?.id ?? planId);
+        return updated ?? true;
+      } else if (form.forOperator) {
+        const created = await createPlan.mutateAsync(payloadOf(form));
+        setShowForm(false);
+        openPlan(created.id);
+        return created;
       } else {
-        const created = await createPlan.mutateAsync(payload);
-        setSelectedPlanId(created.id);
-        setWizardPlanId(created.id);
+        /* Свой тариф: он нужен, чтобы показать шаги «Цены» и «Сезоны» в этом же
+           окне. Возвращаем его форме — она сама перейдёт к ним. */
+        return await createPlan.mutateAsync(payloadOf(form));
       }
-      setShowForm(false);
     } catch (err) {
       const msg = err?.response?.data?.message;
       setFormError(Array.isArray(msg) ? msg.join(', ') : (msg ?? err.message ?? 'Ошибка'));
@@ -1870,61 +1904,15 @@ function Tariffs() {
   };
 
   const handleDelete = async (id) => {
-    try {
-      await deletePlan.mutateAsync(id);
-      setShowForm(false);
-      if (selectedPlanId === id) setSelectedPlanId(null);
-    } catch (err) {
-      const msg = err?.response?.data?.message;
-      setFormError(Array.isArray(msg) ? msg.join(', ') : (msg ?? err.message ?? 'Ошибка'));
-    }
+    if (!canEdit) return;
+    await deletePlan.mutateAsync(id);
+    setShowForm(false);
+    if (selectedPlanId === id) setSelectedPlanId(null);
   };
 
   const isSaving = createPlan.isPending || updatePlan.isPending || deletePlan.isPending;
 
-  /* Тарифы по срезам договора (Э3): условия — из договора, цены — нет.
-     Код из номера договора; занятые пропускаются. НДС — договора. */
-  const [sliceError, setSliceError] = useState(null);
-  const [creatingSlices, setCreatingSlices] = useState(false);
-  const createFromContract = async (group, slices) => {
-    setSliceError(null);
-    setCreatingSlices(true);
-    const partner = partners.find((p) => p.id === group.partnerId);
-    const used = new Set(plans.map((p) => p.code));
-    const stem = 'D' + group.contractNumber.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20);
-    const latest = group.sheets.filter((sh) => sh.service === 'ACCOMMODATION')[0];
-    let n = 1;
-    let lastId = null;
-    try {
-      for (const sl of slices) {
-        let code;
-        do { code = `${stem}-${n++}`; } while (used.has(code));
-        used.add(code);
-        const created = await createPlan.mutateAsync({
-          code,
-          name: `${sliceName(sl)} — договор ${group.contractNumber}`.slice(0, 120),
-          mealPlan: sl.mealPlan,
-          isActive: true,
-          forOperator: true,
-          operatorContract: group.contractNumber,
-          partnerId: partner.id,
-          partnerAccountId: sl.account ? partner.accounts.find((a) => a.code === sl.account.code).id : null,
-          partnerCustomerId: sl.customer ? partner.customers.find((c) => c.code === sl.customer.code).id : null,
-          guestKind: sl.guestKind,
-          vatRate: latest?.vatRate ?? null,
-        });
-        lastId = created.id;
-      }
-    } catch (err) {
-      const msg = err?.response?.data?.message;
-      setSliceError(Array.isArray(msg) ? msg.join(', ') : (msg ?? err.message ?? 'Ошибка'));
-    } finally {
-      setCreatingSlices(false);
-      if (lastId) setSelectedPlanId(lastId);
-    }
-  };
-
-  if (isLoading) {
+  if (isLoading || contractQuery.isLoading || partnerQuery.isLoading || roomQuery.isLoading) {
     return (
       <div className={classes.root}>
         <div className={classes.pageHeader}><div className={classes.pageTitle}>Тарифы</div></div>
@@ -1933,105 +1921,145 @@ function Tariffs() {
     );
   }
 
+  const failedQueries = [planQuery, contractQuery, partnerQuery, roomQuery].filter((q) => q.isError);
+  const retryQueries = () => Promise.all(failedQueries.map((q) => q.refetch()));
+  if (failedQueries.some((q) => q.data == null)) {
+    return <div className={classes.root}><div className={classes.pageTitle}>Тарифы</div>
+      <ContractPriceNotice title="Не удалось загрузить тарифы и договоры" onRetry={retryQueries}>
+        Повторите загрузку. Ошибка соединения не означает, что договоров нет.
+      </ContractPriceNotice>
+    </div>;
+  }
+
   return (
     <div className={classes.root}>
       <div className={classes.pageHeader}>
-        <div className={classes.pageTitle}>Тарифы</div>
-        <button className={classes.btnAdd} onClick={openNew}>
-          <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-            <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          Новый план
-        </button>
+        <div><h1 className={classes.pageTitle}>Тарифы</h1>
+          <div className={classes.pageSubtitle}>Цены гостиницы и условия размещения по договорам партнёров</div>
+        </div>
       </div>
 
-      {partners.length > 0 && <PartnerTariffGuide />}
+      <div className={classes.sectionNavigation}>
+        <div className={classes.sectionTabs} role="tablist" aria-label="Разделы тарифов">
+          {Object.entries(SECTION_LABELS).map(([section, label]) => (
+            <button key={section} ref={(node) => { tabs.current[section] = node; }} type="button"
+              id={`${tabId}-${section}-tab`} role="tab" aria-selected={activeSection === section}
+              aria-controls={`${tabId}-${section}-panel`} tabIndex={activeSection === section ? 0 : -1}
+              className={classes.sectionTab} onClick={() => switchSection(section)} onKeyDown={handleTabKey}>
+              {label}<span className={classes.countBadge}>{section === 'plans' ? plans.length : contracts.length}</span>
+            </button>
+          ))}
+        </div>
+        {activeSection === 'plans' && canEdit && (
+          <button type="button" className={classes.btnAdd} onClick={openNew}>
+            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            Новый тариф
+          </button>
+        )}
+      </div>
 
-      {plans.length === 0 ? (
+      <div ref={scrollRoot} className={classes.contentScroll}>
+      {failedQueries.length > 0 && <ContractPriceNotice title="Не удалось обновить данные" onRetry={retryQueries}>
+        Показаны последние загруженные данные. Введённые значения в мастере сохранены на экране.
+      </ContractPriceNotice>}
+
+      <section id={`${tabId}-plans-panel`} role="tabpanel" aria-labelledby={`${tabId}-plans-tab`}
+        className={classes.sectionPanel} hidden={activeSection !== 'plans'}>
+      {plans.length === 0 && (
         <div className={classes.emptyState}>
           <div className={classes.emptyIcon}>
             <svg width="40" height="40" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 11h.01M12 11h.01M15 11h.01M4 5h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V7a2 2 0 012-2z" />
             </svg>
           </div>
-          <div className={classes.emptyTitle}>Нет тарифных планов</div>
-          <div className={classes.emptyText}>Создайте первый план, чтобы начать управлять ценами на номера</div>
-          <button className={classes.btnAdd} onClick={openNew}>Создать план</button>
+          <div className={classes.emptyTitle}>{canEdit ? 'Создайте первый тариф' : 'Тарифов пока нет'}</div>
+          <div className={classes.emptyText}>
+            {contracts.length
+              ? (canEdit ? 'Создайте свой тариф или подготовьте тариф по договору.' : 'Договоры гостиницы доступны в соседней вкладке.')
+              : (canEdit ? 'Создайте собственный тариф с ценами гостиницы.' : 'Здесь появятся тарифы гостиницы.')}
+          </div>
+          {contracts.length > 0 && <button type="button" className={classes.btnGhost} onClick={() => switchSection('contracts')}>Перейти к договорам</button>}
         </div>
-      ) : (
+      )}
+
+      {plans.length > 0 && (
         <>
           <div className={classes.planTabsWrapper}>
             <div className={classes.planTabs}>
               {plans.map(p => (
-                <div
+                <button
+                  type="button" aria-pressed={selectedPlan?.id === p.id}
                   key={p.id}
                   className={`${classes.planTab} ${selectedPlan?.id === p.id ? classes.planTabActive : ''}`}
                   onClick={() => setSelectedPlanId(p.id)}
                 >
                   <div className={classes.planTabHead}>
                     <span className={classes.planTabName}>{p.name}</span>
-                    {p.parentRatePlanId && <span className={classes.planTabInherits}>Inherited</span>}
+                    {p.parentRatePlanId && <span className={classes.planTabInherits}>Наследует цены</span>}
                     {p.forOperator && (
-                      <span
-                        className={`${classes.planTabCorp} ${classes['corpDot_' + (p.operatorStatus?.state ?? 'DRAFT')]}`}
-                        title={p.operatorStatus?.reason ?? ''}
-                      >
+                      <span className={classes.planTabCorp}>
                         {partners.find((x) => x.id === p.partnerId)?.name ?? 'Партнёр'}
                       </span>
                     )}
-                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: p.isActive ? '#22C55E' : '#D1D5DB', flexShrink: 0, marginLeft: 'auto' }} />
+                    {!p.isActive && <span className={classes.rowChip}>Неактивен</span>}
                   </div>
                   <div className={classes.planTabMeta}>{p.code} · {MEAL_PLAN_LABELS[p.mealPlan] ?? p.mealPlan}</div>
-                </div>
+                </button>
               ))}
-              <button
+              {canEdit && <button
                 style={{ alignSelf: 'center', marginLeft: 4, background: 'none', border: '1px dashed #CBD5E1', borderRadius: 10, padding: '8px 14px', cursor: 'pointer', color: '#94A3B8', fontSize: 13, fontFamily: 'inherit' }}
                 onClick={openNew}
-              >+ Добавить</button>
+              >+ Добавить</button>}
             </div>
           </div>
 
           {selectedPlan && (
             <PlanPanel
+              canEdit={canEdit}
               key={selectedPlan.id}
               plan={selectedPlan}
               roomTypes={roomTypes}
-              contractSheets={contractSheets}
               partners={partners}
               onEditPlan={() => openEdit(selectedPlan)}
+              onOpenContract={selectedContract ? () => openContract(selectedContract) : undefined}
+              headingRef={planHeading}
             />
           )}
         </>
       )}
+      </section>
 
-      <OperatorContractPrices
-        partners={partners}
-        plans={plans}
-        roomTypes={roomTypes}
-        onCreatePlans={createFromContract}
-        creating={creatingSlices}
-        error={sliceError}
-      />
-
-      {wizardPlan && (
-        <PlanWizard
-          plan={wizardPlan}
-          roomTypes={roomTypes}
-          contractSheets={contractSheets}
+      <section id={`${tabId}-contracts-panel`} role="tabpanel" aria-labelledby={`${tabId}-contracts-tab`}
+        className={classes.sectionPanel} hidden={activeSection !== 'contracts'}>
+        <OperatorContractPrices
+          canEdit={canEdit}
+          contracts={contracts}
+          plans={plans}
           partners={partners}
-          onClose={() => setWizardPlanId(null)}
+          onCreatePlan={openForSlice}
+          onOpenPlan={openPlan}
+          openedContracts={openedContracts}
+          onToggleContract={setContractOpen}
+          pinnedContract={pinnedContract}
+          onSearchChange={() => setPinnedContract(null)}
+          summaryRef={contractSummary}
         />
-      )}
+      </section>
+      </div>
 
-      {showForm && (
+      {canEdit && showForm && (
         <RatePlanForm
           plan={formData}
+          prefill={prefill}
           allPlans={plans}
           contracts={contracts}
           partners={partners}
+          roomTypes={roomTypes}
           onSave={handleSave}
           onDelete={handleDelete}
-          onClose={() => { setShowForm(false); setFormError(null); }}
+          onClose={() => { setShowForm(false); setFormError(null); setPrefill(null); }}
           saving={isSaving}
           error={formError}
         />

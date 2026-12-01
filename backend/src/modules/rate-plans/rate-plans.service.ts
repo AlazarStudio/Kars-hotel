@@ -1,5 +1,14 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PartnerWebhookService } from '../connectivity/partner-webhook.service';
+import { contractPriceView } from '../contracts/contract-price-view';
+import { contractNumberKey } from '../contracts/contract-identity';
+import { ContractsService } from '../contracts/contracts.service';
+import { PlanSliceSource } from '../contracts/slice';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RedisService } from '../../common/redis/redis.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -12,9 +21,11 @@ import {
 import { TenantContext } from '../../common/context/tenant-context';
 import { CreateRatePlanDto } from './dto/create-rate-plan.dto';
 import { UpdateRatePlanDto } from './dto/update-rate-plan.dto';
+import { ContractPricePreviewDto } from './dto/contract-price-preview.dto';
 import {
   ContractPriceDoc,
   PlanPriceRow,
+  ReviewedPlan,
   TariffStatus,
   docsOfContract,
   documentsLabel,
@@ -39,7 +50,9 @@ function mealData(dto: {
     ...(dto.mealPriceLunch !== undefined ? { mealPriceLunch: dto.mealPriceLunch } : {}),
     ...(dto.mealPriceDinner !== undefined ? { mealPriceDinner: dto.mealPriceDinner } : {}),
     ...(dto.mealPricePerDay !== undefined ? { mealPricePerDay: dto.mealPricePerDay } : {}),
-    ...(dto.allInclusiveNote !== undefined ? { allInclusiveNote: dto.allInclusiveNote?.trim() || null } : {}),
+    ...(dto.allInclusiveNote !== undefined
+      ? { allInclusiveNote: dto.allInclusiveNote?.trim() || null }
+      : {}),
   };
 }
 
@@ -49,6 +62,9 @@ export class RatePlansService {
     private readonly prisma: PrismaService,
     private readonly webhooks: PartnerWebhookService,
     private readonly redis: RedisService,
+    /* Цены корпоративного тарифа живут в договоре (11.11.2026): срез тарифа и
+       сетки документа читает модуль договоров, а не своя копия запроса здесь. */
+    private readonly contracts: ContractsService,
   ) {}
 
   /* Состав, условия и активность тарифов входят в кеш цен предложения —
@@ -70,6 +86,16 @@ export class RatePlansService {
     return this.withOperatorStatus(plans);
   }
 
+  async roomTypes() {
+    return this.prisma.forTenant((tx) =>
+      tx.roomType.findMany({
+        where: { archivedAt: null },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true, maxOccupancy: true, basePrice: true },
+      }),
+    );
+  }
+
   async get(id: string) {
     const rp = await this.prisma.forTenant((tx) =>
       tx.ratePlan.findUnique({
@@ -86,8 +112,13 @@ export class RatePlansService {
 
   async create(dto: CreateRatePlanDto) {
     const scope = await this.partnerScope(dto, null);
-    this.assertOperatorPlanStandsAlone(scope.partnerId != null, dto.parentRatePlanId);
-    await this.assertUniquePartnerScope(scope, dto.mealPlan ?? 'NONE', dto.isActive ?? true);
+    await this.assertValidParent(scope.partnerId != null, dto.parentRatePlanId);
+    await this.assertUniquePartnerScope(
+      scope,
+      dto.mealPlan ?? 'NONE',
+      dto.isActive ?? true,
+      contractNumberKey(dto.operatorContract) || null,
+    );
     try {
       const created = await this.prisma.forTenant((tx) =>
         tx.ratePlan.create({
@@ -108,7 +139,7 @@ export class RatePlansService {
             isActive: dto.isActive ?? true,
             ...scope,
             forOperator: scope.partnerId != null,
-            operatorContract: dto.operatorContract ?? null,
+            operatorContract: contractNumberKey(dto.operatorContract) || null,
           },
           include: { parentRatePlan: { select: { id: true, code: true, name: true } } },
         }),
@@ -137,19 +168,24 @@ export class RatePlansService {
           partnerCustomerId: true,
           guestKind: true,
           vatRate: true,
+          operatorContract: true,
         },
       }),
     );
     if (!before) throw new NotFoundException('Тариф не найден');
     const scope = await this.partnerScope(dto, before);
-    this.assertOperatorPlanStandsAlone(
+    await this.assertValidParent(
       scope.partnerId != null,
       dto.parentRatePlanId === undefined ? before.parentRatePlanId : dto.parentRatePlanId,
+      id,
     );
     await this.assertUniquePartnerScope(
       scope,
       dto.mealPlan ?? before.mealPlan,
       dto.isActive ?? before.isActive,
+      contractNumberKey(
+        dto.operatorContract === undefined ? before.operatorContract : dto.operatorContract,
+      ) || null,
       id,
     );
     try {
@@ -174,7 +210,9 @@ export class RatePlansService {
             ...scope,
             forOperator: scope.partnerId != null,
             operatorContract:
-              dto.operatorContract === undefined ? undefined : dto.operatorContract,
+              dto.operatorContract === undefined
+                ? undefined
+                : contractNumberKey(dto.operatorContract) || null,
           },
         }),
       );
@@ -202,23 +240,22 @@ export class RatePlansService {
   }
 
   /** Действующие тарифы партнёра со статусом сверки — выбор тарифа для
-   *  наличия и брони (29.09.2026). */
-  async partnerPlans(partnerId: string) {
+   *  наличия и брони (29.09.2026). День приходит от вызывающего: у предложения
+   *  и брони — день заезда, кабинет не передаёт его вовсе, и тогда берётся
+   *  сегодня. «Применяется» значит «есть цена договора на нужные ночи», а не
+   *  «на сегодня» (11.11.2026). */
+  async partnerPlans(partnerId: string, day?: string) {
     const plans = await this.prisma.forTenant((tx) =>
       tx.ratePlan.findMany({
         where: { partnerId, isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       }),
     );
-    return this.withOperatorStatus(plans);
+    return this.withOperatorStatus(plans, day);
   }
 
-  /* КОРПОРАТИВНЫЕ ТАРИФЫ ПАРТНЁРА ДЛЯ СВЕРКИ (29.09.2026).
-   *
-   * Все тарифы партнёра у гостиницы: условия (юрлицо, заказчик, вид брони —
-   * кодами партнёра и названиями), НДС, статус и цены по категориям и числу
-   * гостей. Партнёр сверяет каждый тариф со «срезом» своего договора, и видеть
-   * обязан те же цифры, что считает PMS. */
+  /* Готовность по сетке договора на день гостиницы. Прежние поля сохраняются
+     для совместимости с потребителями API. */
   async partnerTariffs(partnerId: string) {
     const plans = await this.prisma.forTenant((tx) =>
       tx.ratePlan.findMany({
@@ -231,8 +268,9 @@ export class RatePlansService {
       }),
     );
     if (!plans.length) return [];
+    const { today, timezone } = await this.tenantCalendar();
     const [decorated, docs, roomTypes, prices] = await Promise.all([
-      this.withOperatorStatus(plans),
+      this.withOperatorStatus(plans, today),
       this.contractDocs(),
       this.prisma.forTenant((tx) =>
         tx.roomType.findMany({
@@ -248,7 +286,11 @@ export class RatePlansService {
       const categories = roomTypes.map((rt) => {
         const standard = rows
           .filter((r) => r.kind === 'STANDARD' && r.roomTypeId === rt.id)
-          .map((r) => ({ occupancy: r.occupancy ?? 0, price: Number(r.price), currency: r.currency }))
+          .map((r) => ({
+            occupancy: r.occupancy ?? 0,
+            price: Number(r.price),
+            currency: r.currency,
+          }))
           .sort((a, b) => a.occupancy - b.occupancy);
         const others = rows.filter((r) => r.kind !== 'STANDARD' && r.roomTypeId === rt.id);
         const amounts = others.map((r) => Number(r.price));
@@ -278,6 +320,9 @@ export class RatePlansService {
         },
         vatRate: plan.vatRate != null ? Number(plan.vatRate) : null,
         status: plan.operatorStatus,
+        ...(plan.operatorStatus
+          ? { priceSource: 'CONTRACT' as const, asOf: { day: today, timezone } }
+          : {}),
         fingerprint: plan.fingerprint,
         reviewedAt: plan.reviewedAt,
         reviewedBy: plan.reviewedBy,
@@ -335,6 +380,104 @@ export class RatePlansService {
     return { ...decorated, contractDocs: docs, categories };
   }
 
+  /* Цены договора для экрана корпоративного тарифа (11.11.2026): периоды ДС и
+     сетка по категориям и числу гостей. Считается тем же правилом, что и
+     расчёт брони, — иначе экран и счёт разошлись бы молча. */
+  async contractPrices(id: string, from?: string, to?: string) {
+    const plan = await this.prisma.forTenant((tx) => tx.ratePlan.findUnique({ where: { id } }));
+    if (!plan) throw new NotFoundException('Тариф не найден');
+    if (!plan.forOperator) {
+      throw new BadRequestException('Это не корпоративный тариф оператора');
+    }
+    return this.contractPriceResponse(plan, from, to);
+  }
+
+  async previewContractPrices(dto: ContractPricePreviewDto) {
+    // Use the same ownership checks as saving, without creating a tariff.
+    try {
+      await this.partnerScope(dto, null);
+    } catch (error) {
+      if ((error as { getStatus?: () => number }).getStatus?.() === 409) {
+        throw new BadRequestException('Партнёр или условия договора недоступны');
+      }
+      throw error;
+    }
+    return this.contractPriceResponse(
+      {
+        partnerId: dto.partnerId,
+        operatorContract: contractNumberKey(dto.operatorContract),
+        partnerAccountId: dto.partnerAccountId ?? null,
+        partnerCustomerId: dto.partnerCustomerId ?? null,
+        guestKind: dto.guestKind ?? null,
+        mealPlan: dto.mealPlan,
+      },
+      dto.from,
+      dto.to,
+    );
+  }
+
+  private async tenantCalendar() {
+    const tenant = await this.prisma.forTenant((tx) =>
+      tx.tenant.findUnique({
+        where: { id: TenantContext.getTenantIdOrThrow() },
+        select: { timezone: true },
+      }),
+    );
+    if (!tenant) throw new NotFoundException('Гостиница не найдена');
+    const timezone = tenant.timezone;
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const part = (kind: string) => parts.find((p) => p.type === kind)!.value;
+    return { today: `${part('year')}-${part('month')}-${part('day')}`, timezone };
+  }
+
+  private async contractPriceResponse(plan: PlanSliceSource, from?: string, to?: string) {
+    const calendar = await this.tenantCalendar();
+    const dayFrom = from ?? calendar.today;
+    const dayTo = to ?? dayFrom;
+    const validDay = (day: string) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      Number.isFinite(new Date(`${day}T00:00:00.000Z`).getTime()) &&
+      new Date(`${day}T00:00:00.000Z`).toISOString().slice(0, 10) === day;
+    if (!validDay(dayFrom) || !validDay(dayTo) || dayTo < dayFrom) {
+      throw new BadRequestException('Укажите корректный период цен договора');
+    }
+    const count = (Date.parse(dayTo) - Date.parse(dayFrom)) / 86_400_000 + 1;
+    if (count > 120) throw new BadRequestException('Период цен договора — не больше 120 дней');
+    const days = Array.from({ length: count }, (_, i) =>
+      new Date(Date.parse(dayFrom) + i * 86_400_000).toISOString().slice(0, 10),
+    );
+
+    const roomTypes = await this.prisma.forTenant((tx) =>
+      tx.roomType.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true, maxOccupancy: true },
+      }),
+    );
+    const { slice, unknownCustomer } = await this.contracts.sliceOf(plan);
+
+    const categories = roomTypes.map((rt) => ({
+      categoryId: rt.id,
+      name: rt.name,
+      capacity: rt.maxOccupancy,
+    }));
+    const docs = slice ? await this.contracts.docsFor(slice.partnerId) : [];
+    return contractPriceView({
+      contractNumber: plan.operatorContract,
+      slice,
+      unknownCustomer,
+      docs,
+      categories,
+      days,
+      ...calendar,
+    });
+  }
+
   /* ЗАПИСЬ ВЕРДИКТА ЖИВЁТ ЗДЕСЬ, рядом с правилом.
    *
    * Подтверждают из Авии по партнёрскому API, но считать отпечаток обязана
@@ -351,33 +494,24 @@ export class RatePlansService {
       notes?: unknown;
     },
   ) {
-    const plan = await this.prisma.forTenant((tx) =>
-      tx.ratePlan.findUnique({ where: { id } }),
-    );
+    const plan = await this.prisma.forTenant((tx) => tx.ratePlan.findUnique({ where: { id } }));
     if (!plan) throw new NotFoundException('Тариф не найден');
     if (!plan.forOperator) {
       throw new ConflictException('Это не корпоративный тариф оператора');
     }
 
     const mine = docsOfContract(await this.contractDocs(), plan.operatorContract, plan.partnerId);
-    if (!mine.length) {
-      // Подтверждать нечему: сверять не с чем, и «подтверждено» было бы
-      // подписью под пустым листом.
-      throw new ConflictException(
-        'Нет ценового приложения договора — сверять не с чем',
-      );
-    }
-    const prices = await this.planPrices([id]);
-    const fingerprint = tariffFingerprint({
-      docs: mine,
-      plan,
-      prices: prices.get(id) ?? [],
-    });
+    const fingerprint = tariffFingerprint({ docs: mine, plan, prices: [] });
 
-    /* Решение относится к тем цифрам, которые человек видел на экране.
-       Между открытием экрана и нажатием кнопки цены могли уехать — прислать
-       новую ДС или поправить ставку никто не мешает. Подтвердить вслепую то,
-       чего не видел, страшнее, чем сходить на экран второй раз. */
+    /* Решение относится к тем документам, которые человек видел на экране.
+       Между открытием экрана и нажатием кнопки могла прийти новая ДС или
+       смениться условия тарифа — никто не мешает. Подтвердить вслепую то,
+       чего не видел, страшнее, чем сходить на экран второй раз.
+
+       Отпечаток теперь договорный (11.11.2026): он стережёт ДС и условия, а не
+       строки цен тарифа — своих цен у корпоративного тарифа больше нет. Текст
+       ошибки остался прежним и говорит про «цены»: это вопрос формулировки к
+       Мусе, а не правка на свой вкус. */
     if (input.seenFingerprint !== fingerprint) {
       throw new ConflictException(
         'Цены изменились, пока вы смотрели тариф. Откройте его заново и сверьте ещё раз.',
@@ -448,9 +582,15 @@ export class RatePlansService {
 
     const scope = {
       partnerId,
-      partnerAccountId: partnerId ? (pick('partnerAccountId', dto.partnerAccountId) as string | null) : null,
-      partnerCustomerId: partnerId ? (pick('partnerCustomerId', dto.partnerCustomerId) as string | null) : null,
-      guestKind: partnerId ? (pick('guestKind', dto.guestKind) as 'CREW' | 'DISRUPTION' | null) : null,
+      partnerAccountId: partnerId
+        ? (pick('partnerAccountId', dto.partnerAccountId) as string | null)
+        : null,
+      partnerCustomerId: partnerId
+        ? (pick('partnerCustomerId', dto.partnerCustomerId) as string | null)
+        : null,
+      guestKind: partnerId
+        ? (pick('guestKind', dto.guestKind) as 'CREW' | 'DISRUPTION' | null)
+        : null,
       vatRate: partnerId
         ? (() => {
             const v = pick('vatRate', dto.vatRate);
@@ -499,6 +639,7 @@ export class RatePlansService {
     },
     mealPlan: string,
     isActive: boolean,
+    operatorContract: string | null,
     exceptId?: string,
   ) {
     if (!scope.partnerId || !isActive) return;
@@ -506,6 +647,7 @@ export class RatePlansService {
       tx.ratePlan.findFirst({
         where: {
           partnerId: scope.partnerId,
+          operatorContract,
           partnerAccountId: scope.partnerAccountId,
           partnerCustomerId: scope.partnerCustomerId,
           guestKind: scope.guestKind,
@@ -524,20 +666,43 @@ export class RatePlansService {
     }
   }
 
-  /** Корпоративный тариф не наследуется — см. миграцию и правило статуса. */
-  private assertOperatorPlanStandsAlone(forOperator: boolean, parentId?: string | null) {
+  /** История собственных цен корпоративного тарифа не должна стать базой другого тарифа. */
+  private async assertValidParent(forOperator: boolean, parentId?: string | null, id?: string) {
     if (forOperator && parentId) {
       throw new ConflictException(
-        'Корпоративный тариф не может наследовать цены: правка родителя меняла бы ' +
-          'подтверждённые цифры молча. Скопируйте ставки и правьте их здесь.',
+        'Корпоративный тариф получает цены только из договора и не может наследовать их.',
       );
     }
+    await this.prisma.forTenant(async (tx) => {
+      if (
+        forOperator &&
+        id &&
+        (await tx.ratePlan.findFirst({ where: { parentRatePlanId: id }, select: { id: true } }))
+      ) {
+        throw new ConflictException(
+          'У тарифа есть наследники. Сначала отключите у них наследование цен.',
+        );
+      }
+      const seen = new Set(id ? [id] : []);
+      let parent = parentId;
+      while (parent) {
+        if (seen.has(parent))
+          throw new ConflictException('Цепочка наследования тарифов не может содержать цикл');
+        seen.add(parent);
+        const row = await tx.ratePlan.findUnique({
+          where: { id: parent },
+          select: { forOperator: true, partnerId: true, parentRatePlanId: true },
+        });
+        if (!row) throw new NotFoundException('Базовый тариф не найден');
+        if (row.forOperator || row.partnerId)
+          throw new ConflictException('Корпоративный тариф нельзя использовать как базовый');
+        parent = row.parentRatePlanId;
+      }
+    });
   }
 
   private async contractDocs(): Promise<ContractPriceDoc[]> {
-    const rows = await this.prisma.forTenant((tx) =>
-      tx.partnerContractPrice.findMany(),
-    );
+    const rows = await this.prisma.forTenant((tx) => tx.partnerContractPrice.findMany());
     return rows.map((r) => ({
       partnerId: r.partnerId,
       contractNumber: r.contractNumber,
@@ -580,7 +745,13 @@ export class RatePlansService {
         }),
         tx.standardRate.findMany({
           where: { ratePlanId: { in: ids } },
-          select: { ratePlanId: true, roomTypeId: true, price: true, currency: true, occupancy: true },
+          select: {
+            ratePlanId: true,
+            roomTypeId: true,
+            price: true,
+            currency: true,
+            occupancy: true,
+          },
         }),
       ]),
     );
@@ -627,33 +798,43 @@ export class RatePlansService {
     return byPlan;
   }
 
-  /* Статус НЕ хранится: он вычисляется на каждом чтении сравнением отпечатка.
-   * Цена этого — два запроса на список тарифов; цена обратного — «подтверждён»
-   * под ценами, которых никто не подтверждал. */
-  private async withOperatorStatus<T extends { id: string; forOperator: boolean }>(
+  /* Статус НЕ хранится: он вычисляется на каждом чтении — по наличию цены
+   * договора на НУЖНЫЙ день (11.11.2026), а не по вердикту человека. День
+   * выбирает вызывающий: предложение и бронь — день заезда, экран — сегодня,
+   * кабинет день не передаёт вовсе. Цена этого — документы договора и срезы
+   * тарифов; цена обратного — «применяется» у тарифа, которого в договоре нет. */
+  private async withOperatorStatus<
+    T extends { id: string; forOperator: boolean } & PlanSliceSource,
+  >(
     plans: T[],
+    /* День, за который спрашивается цена договора (11.11.2026): его передаёт
+       вызывающий — предложение и бронь передают день заезда, экран и кабинет
+       не передают ничего и получают сегодняшний. Иначе новый годовой договор
+       с сеткой из будущего делал бы тариф невидимым ровно на те ночи, которые
+       он уже умеет посчитать. */
+    day?: string,
   ): Promise<(T & { operatorStatus: TariffStatus | null; fingerprint: string | null })[]> {
     const corporate = plans.filter((p) => p.forOperator);
     if (!corporate.length) {
       return plans.map((p) => ({ ...p, operatorStatus: null, fingerprint: null }));
     }
-    const [docs, prices] = await Promise.all([
+    const requestedDay = day ?? (await this.tenantCalendar()).today;
+    const [docs, states] = await Promise.all([
       this.contractDocs(),
-      this.planPrices(corporate.map((p) => p.id)),
+      this.contracts.priceStates(corporate, requestedDay),
     ]);
     return plans.map((p) => {
       if (!p.forOperator) return { ...p, operatorStatus: null, fingerprint: null };
-      const plan = p as unknown as Parameters<typeof operatorTariffStatus>[0];
+      const plan = p as unknown as ReviewedPlan;
+      /* Цен тарифа больше нет — отпечаток держится на договоре и условиях,
+         поэтому новая ДС его меняет, а правка несуществующих строк — нет. */
       const mine = docsOfContract(docs, plan.operatorContract, plan.partnerId);
-      const fingerprint = tariffFingerprint({
-        docs: mine,
-        plan,
-        prices: prices.get(p.id) ?? [],
-      });
+      const fingerprint = tariffFingerprint({ docs: mine, plan, prices: [] });
+      const state = states.get(p.id);
       return {
         ...p,
         fingerprint,
-        operatorStatus: operatorTariffStatus(plan, docs, fingerprint),
+        operatorStatus: operatorTariffStatus(plan, docs, state?.hasPrice === true),
       };
     });
   }
