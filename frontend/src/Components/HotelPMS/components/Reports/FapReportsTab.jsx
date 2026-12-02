@@ -199,7 +199,15 @@ export default function FapReportsTab() {
           </div>
           {i.comment && <div className={classes.fapComment}>Комментарий авиакомпании: {i.comment}</div>}
           {open === i.fapHotelId && <Report item={i} onDone={done} />}
-          {i.approved && !i.invoice && <Invoice item={i} onDone={done} />}
+          {/* Счёт открывает СОГЛАСОВАНИЕ ЗАКУПКИ отделом учёта Авиа, а не подпись
+              авиакомпании: с заказчиком и поставщиком рассчитываются в любом
+              порядке, и документ АК не является основанием платить. Прежняя
+              проверка стояла на подписи АК и открывала форму, которую сервер
+              отклонял («счёт после согласования закупки»). */}
+          {i.invoiceOpen && !i.invoice && <Invoice item={i} onDone={done} />}
+          {!i.invoiceOpen && !i.invoice && (
+            <div className={classes.fapMuted}>Счёт откроется после согласования закупки отделом учёта Авиа.</div>
+          )}
         </div>
       ))}
     </section>
