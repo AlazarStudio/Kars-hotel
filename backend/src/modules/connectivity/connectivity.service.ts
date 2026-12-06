@@ -19,8 +19,9 @@ import {
   RESERVATION_CREATE_REJECTED_CODE,
   type ReservationChannelContext,
 } from '../reservations/reservations.service';
-import { roomFits, type PlaceHolder } from '../reservations/room-places';
+import { freeRoomPlaces, roomFits, type PlaceHolder } from '../reservations/room-places';
 import { ConnectAvailabilityDto } from './dto/connect-availability.dto';
+import { ConnectRoomAvailabilityDto } from './dto/connect-room-availability.dto';
 import { ConnectCreateReservationDto } from './dto/connect-create-reservation.dto';
 import { ConnectUpdateReservationDto } from './dto/connect-update-reservation.dto';
 import { ConnectReservationMealsDto } from './dto/connect-reservation-meals.dto';
@@ -344,30 +345,60 @@ export class ConnectivityService {
   async listRooms(slug: string) {
     const tenant = await this.resolveTenant(slug, { allowInactive: true });
     const rooms = await this.prisma.forTenantExplicit(tenant.id, (tx) =>
-      tx.room.findMany({
-        where: { isActive: true },
-        orderBy: [{ floor: 'asc' }, { number: 'asc' }],
-        include: { roomType: { select: { id: true, code: true, name: true } } },
-      }),
+      this.activeRoomFund(tx),
     );
-    return {
-      hotel: { slug: tenant.slug, name: tenant.name },
-      rooms: rooms.map((r) => ({
-        id: r.id,
-        number: r.number,
-        floor: r.floor,
-        capacity: r.capacity,
-        bedType: r.bedType,
-        // Кровати числами (27.10.2026); bedType — прежнее описание, для старых клиентов.
-        singleBeds: r.singleBeds,
-        doubleBeds: r.doubleBeds,
-        sofas: r.sofas,
-        extraBeds: r.extraBeds,
-        categoryId: r.roomType?.id ?? null,
-        categoryCode: r.roomType?.code ?? null,
-        categoryName: r.roomType?.name ?? null,
-      })),
-    };
+    return { hotel: { slug: tenant.slug, name: tenant.name }, rooms };
+  }
+
+  async roomAvailability(slug: string, dto: ConnectRoomAvailabilityDto, partnerId: string) {
+    if (dto.checkOut <= dto.checkIn) {
+      throw new BadRequestException('checkOut must be after checkIn');
+    }
+    const tenant = await this.resolveTenant(slug);
+    return this.prisma.forTenantExplicit(tenant.id, async (tx) => {
+      const rooms = await this.activeRoomFund(tx);
+      const byRoom = await this.overlappingRoomReservations(
+        tx,
+        rooms.map((room) => room.id),
+        dto.checkIn,
+        dto.checkOut,
+        { reservationIds: dto.excludeReservationIds ?? [], partnerId },
+      );
+      return {
+        hotel: { slug: tenant.slug, name: tenant.name },
+        rooms: rooms.map((room) => ({
+          ...room,
+          freePlaces: freeRoomPlaces({
+            capacity: room.capacity,
+            multiPlace: tenant.multiPlaceEnabled,
+            others: byRoom.get(room.id) ?? [],
+          }),
+        })),
+      };
+    });
+  }
+
+  private async activeRoomFund(tx: Prisma.TransactionClient) {
+    const rooms = await tx.room.findMany({
+      where: { isActive: true },
+      orderBy: [{ floor: 'asc' }, { number: 'asc' }],
+      include: { roomType: { select: { id: true, code: true, name: true } } },
+    });
+    return rooms.map((r) => ({
+      id: r.id,
+      number: r.number,
+      floor: r.floor,
+      capacity: r.capacity,
+      bedType: r.bedType,
+      // Кровати числами (27.10.2026); bedType — прежнее описание, для старых клиентов.
+      singleBeds: r.singleBeds,
+      doubleBeds: r.doubleBeds,
+      sofas: r.sofas,
+      extraBeds: r.extraBeds,
+      categoryId: r.roomType?.id ?? null,
+      categoryCode: r.roomType?.code ?? null,
+      categoryName: r.roomType?.name ?? null,
+    }));
   }
 
   async availabilityFor(slug: string, dto: ConnectAvailabilityDto, partnerId: string) {
@@ -1461,23 +1492,12 @@ export class ConnectivityService {
       select: { multiPlaceEnabled: true },
     });
     const multiPlace = tenant?.multiPlaceEnabled === true;
-    const ids = rooms.map((r) => r.id);
-    const res = await tx.$queryRaw<
-      Array<{ room_id: string; place_number: number; adults: number; children: number | null }>
-    >`
-      SELECT res.room_id, res.place_number, res.adults, res.children
-      FROM reservation res
-      WHERE res.room_id = ANY(${ids}::uuid[])
-        AND res.check_in  < ${checkOut}::date
-        AND res.check_out > ${checkIn}::date
-        AND res.status NOT IN ('CANCELLED', 'NO_SHOW')
-    `;
-    const byRoom = new Map<string, PlaceHolder[]>();
-    for (const r of res) {
-      const list = byRoom.get(r.room_id) ?? [];
-      list.push({ placeNumber: r.place_number, adults: r.adults, children: r.children ?? 0 });
-      byRoom.set(r.room_id, list);
-    }
+    const byRoom = await this.overlappingRoomReservations(
+      tx,
+      rooms.map((room) => room.id),
+      checkIn,
+      checkOut,
+    );
     for (const room of rooms) {
       out.set(
         room.id,
@@ -1490,6 +1510,38 @@ export class ConnectivityService {
       );
     }
     return out;
+  }
+
+  private async overlappingRoomReservations(
+    tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+    roomIds: string[],
+    checkIn: string,
+    checkOut: string,
+    exclusion?: { reservationIds: string[]; partnerId: string },
+  ): Promise<Map<string, PlaceHolder[]>> {
+    const byRoom = new Map<string, PlaceHolder[]>();
+    if (roomIds.length === 0) return byRoom;
+    const res = await tx.$queryRaw<
+      Array<{ room_id: string; place_number: number; adults: number; children: number | null }>
+    >`
+      SELECT res.room_id, res.place_number, res.adults, res.children
+      FROM reservation res
+      WHERE res.room_id = ANY(${roomIds}::uuid[])
+        AND res.check_in  < ${checkOut}::date
+        AND res.check_out > ${checkIn}::date
+        AND res.status NOT IN ('CANCELLED', 'NO_SHOW')
+        AND NOT (
+          res.id = ANY(${exclusion?.reservationIds ?? []}::uuid[])
+          AND res.channel_managed
+          AND COALESCE(res.partner_id = ${exclusion?.partnerId ?? null}::uuid, false)
+        )
+    `;
+    for (const r of res) {
+      const list = byRoom.get(r.room_id) ?? [];
+      list.push({ placeNumber: r.place_number, adults: r.adults, children: r.children ?? 0 });
+      byRoom.set(r.room_id, list);
+    }
+    return byRoom;
   }
 
   private mapHotel(t: {

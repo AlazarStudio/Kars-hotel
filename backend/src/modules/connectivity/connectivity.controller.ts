@@ -21,6 +21,7 @@ import { ConnectivityService } from './connectivity.service';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard';
 import { PARTNER_SCOPES, RequireScopes } from './decorators/partner-scopes.decorator';
 import { ConnectAvailabilityDto } from './dto/connect-availability.dto';
+import { ConnectRoomAvailabilityDto } from './dto/connect-room-availability.dto';
 import { ConnectCreateReservationDto } from './dto/connect-create-reservation.dto';
 import { ConnectUpdateReservationDto } from './dto/connect-update-reservation.dto';
 import { ConnectReservationMealsDto } from './dto/connect-reservation-meals.dto';
@@ -183,6 +184,18 @@ export class ConnectivityController {
   })
   listRooms(@Param('slug') slug: string) {
     return this.connectivity.listRooms(slug);
+  }
+
+  @Post('hotels/:slug/rooms/availability')
+  @HttpCode(HttpStatus.OK)
+  @RequireScopes(PARTNER_SCOPES.AvailabilityRead)
+  @ApiOperation({ summary: 'Free places per room for the entire stay' })
+  roomAvailability(
+    @Param('slug') slug: string,
+    @Body() dto: ConnectRoomAvailabilityDto,
+    @Req() req: PartnerRequest,
+  ) {
+    return this.connectivity.roomAvailability(slug, dto, req.partner!.partnerId);
   }
 
   @Get('hotels/:slug/availability')
