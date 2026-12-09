@@ -33,6 +33,28 @@ export function placesOf(
   return Math.max(1, (guests.adults ?? 0) + (guests.children ?? 0));
 }
 
+function occupiedPlaces(capacity: number, others: PlaceHolder[]): Set<number> {
+  const taken = new Set<number>();
+  for (const occupant of others) {
+    const count = placesOf(occupant, capacity, true);
+    for (let place = occupant.placeNumber; place < occupant.placeNumber + count; place++) {
+      taken.add(place);
+    }
+  }
+  return taken;
+}
+
+/** Число мест, свободных на весь срок при данных пересекающихся бронях. */
+export function freeRoomPlaces(input: {
+  capacity: number;
+  multiPlace: boolean;
+  others: PlaceHolder[];
+}): number {
+  const { capacity, multiPlace, others } = input;
+  if (!multiPlace) return others.length === 0 ? Math.max(0, capacity) : 0;
+  return Math.max(0, capacity - occupiedPlaces(capacity, others).size);
+}
+
 /**
  * Первое место для новой брони или `null` — номер занят на эти даты.
  * `others` — брони этого номера, пересекающиеся по датам (без самой брони).
@@ -45,11 +67,7 @@ export function allocatePlace(input: {
 }): number | null {
   const { capacity, multiPlace, guests, others } = input;
   if (!multiPlace) return others.length === 0 ? 1 : null;
-  const taken = new Set<number>();
-  for (const o of others) {
-    const n = placesOf(o, capacity, true);
-    for (let p = o.placeNumber; p < o.placeNumber + n; p++) taken.add(p);
-  }
+  const taken = occupiedPlaces(capacity, others);
   const need = placesOf(guests, capacity, true);
   if (capacity - taken.size < need) return null;
   for (let p = 1; p <= capacity; p++) if (!taken.has(p)) return p;
