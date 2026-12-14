@@ -1,0 +1,10 @@
+[Unit]
+Description=kars-hotel: сторож резерва на tw-hotel (переключение при падении vk-hotel)
+After=network-online.target docker.service
+Wants=network-online.target
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/bin/kars-hotel-standby watch
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

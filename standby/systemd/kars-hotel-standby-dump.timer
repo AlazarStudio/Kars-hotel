@@ -1,0 +1,10 @@
+[Unit]
+Description=kars-hotel: копия с vk-hotel (dump) по расписанию
+[Timer]
+Unit=kars-hotel-standby-pull@dump.service
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=1min
+Persistent=true
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Резерв PMS на tw-hotel: сторож и ручное управление.
+
+Ставится в /usr/local/bin/kars-hotel-standby (root), сторож — служба
+kars-hotel-standby-watchdog (`kars-hotel-standby watch`). Порядок работ и возврат
+на vk-hotel — standby/README.md.
+
+Сторож переводит tw-hotel в рабочий режим, только когда ОДНОВРЕМЕННО:
+  * лидер базы — pms-tw (Patroni этого узла отвечает 200 на /primary);
+  * api на vk-hotel не отвечает DOWN_AFTER секунд подряд ни через сеть
+    кластера (10.77.0.4), ни через публичный адрес.
+Пока vk-hotel отвечает, сторож ничего не делает, даже если лидер базы здесь.
+Обратно на vk-hotel автоматически НЕ возвращается — только руками по инструкции.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import syslog
+import time
+import urllib.request
+from pathlib import Path
+
+BASE = Path('/var/lib/kars-hotel-standby')
+ACTIVE = BASE / 'ACTIVE'      # есть файл — tw-hotel главный, забор выключен
+HOLD = BASE / 'HOLD'          # есть файл — сторож ничего не трогает
+LAST_ACTIVE = BASE / 'LAST_ACTIVE'  # бывший ACTIVE после deactivate: время перехода на резерв
+CONFIG = BASE / 'config/Kars-hotel'
+IMAGES = BASE / 'images.yml'
+RUN = BASE / 'run'            # рабочая копия настроек на время рабочего режима
+ETC = Path('/etc/kars-hotel-standby')
+TOKEN = ETC / 'timeweb-token'
+OVERLAY = ETC / 'docker-compose.standby.yml'
+
+PROJECT = 'kars-hotel'
+SERVICES = ['postgres', 'redis', 'minio', 'api', 'web', 'backup', 'caddy']
+PULL_MODES = ['files', 'dump', 'config', 'images', 'caddy']
+
+HOST = 'hotel.karsavia-reserve.ru'
+DNS_API = 'https://api.timeweb.cloud/api/v1/domains/' + HOST + '/dns-records'
+DNS_TTL = 60
+IP = {'vk': '213.219.213.66', 'tw': '129.101.107.53'}
+VK_WG = '10.77.0.4'
+PATRONI_HERE = 'http://10.77.0.5:8018/primary'
+SSH_VK = ['ssh', '-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
+          '-i', '/root/.ssh/kars-hotel-vk-pull', 'ubuntu@' + VK_WG]
+
+INTERVAL = 10
+DOWN_AFTER = 180
+FENCE_EVERY = 30
+ENSURE_EVERY = 300
+
+
+def log(message):
+    syslog.syslog(message)
+    print(message, flush=True)
+
+
+def sh(args, timeout=60):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return subprocess.CompletedProcess(args, 255, '', str(error))
+
+
+def app_answers(ip):
+    """api этого адреса отвечает (сертификат не сверяем: IP).
+
+    /api/auth/me: живой api — 401, мёртвый — 502 от Caddy. /api/domains не годится:
+    на переезде лидера базы он 503, и сторож считал бы живой vk-hotel мёртвым."""
+    result = sh(['curl', '-sk', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '5',
+                 '--resolve', HOST + ':443:' + ip, 'https://' + HOST + '/api/auth/me'], timeout=10)
+    code = result.stdout.strip()
+    return code.isdigit() and 200 <= int(code) < 500
+
+
+def vk_alive():
+    return app_answers(VK_WG) or app_answers(IP['vk'])
+
+
+def leader_here():
+    try:
+        with urllib.request.urlopen(PATRONI_HERE, timeout=3) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def compose(*args, timeout=300):
+    files = ['docker-compose.yml', 'docker-compose.override.yml', 'images.yml', 'docker-compose.cluster.yml']
+    command = ['docker', 'compose', '-p', PROJECT, '--project-directory', str(RUN)]
+    for name in files:
+        command += ['-f', str(RUN / name)]
+    return sh(command + ['-f', str(OVERLAY), *args], timeout=timeout)
+
+
+def api(method, url, body=None):
+    request = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None)
+    request.add_header('Authorization', 'Bearer ' + TOKEN.read_text().strip())
+    request.add_header('Content-Type', 'application/json')
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read() or b'{}')
+
+
+def dns_record():
+    records = [r for r in api('GET', DNS_API).get('dns_records', [])
+               if r.get('type') == 'A' and r.get('data', {}).get('subdomain') in (None, '')]
+    if len(records) != 1:
+        raise RuntimeError('ожидалась одна A-запись ' + HOST + ', найдено ' + str(len(records)))
+    return records[0]
+
+
+def dns_point(target):
+    ip = IP[target]
+    record = dns_record()
+    if record['data'].get('value') == ip and record.get('ttl') == DNS_TTL:
+        return False
+    api('PATCH', DNS_API + '/' + str(record['id']), {'type': 'A', 'value': ip, 'ttl': DNS_TTL})
+    log('DNS: ' + HOST + ' A -> ' + ip + ' (' + target + ')')
+    return True
+
+
+def fence_vk():
+    result = sh(SSH_VK + ['fence-app'], timeout=90)
+    if result.returncode == 0:
+        log('vk-hotel: приложение погашено (' + result.stdout.strip() + ')')
+    return result.returncode == 0
+
+
+def start_app():
+    result = compose('up', '-d', '--no-deps', '--no-build', '--pull', 'never', *SERVICES)
+    if result.returncode != 0:
+        log('compose up не удался: ' + result.stderr.strip()[-500:])
+    return result.returncode == 0
+
+
+def timers(action):
+    for mode in PULL_MODES:
+        sh(['systemctl', action, 'kars-hotel-standby-' + mode + '.timer'])
+
+
+def activate(reason):
+    if ACTIVE.exists():
+        log('уже в рабочем режиме')
+        return
+    if not CONFIG.joinpath('.env').is_file() or not IMAGES.is_file():
+        raise RuntimeError('нет копии настроек или образов в ' + str(BASE))
+    ACTIVE.write_text(time.strftime('%Y-%m-%dT%H:%M:%S%z') + ' ' + reason + '\n')
+    log('ПЕРЕХОД В РАБОЧИЙ РЕЖИМ: ' + reason)
+    timers('stop')
+    if RUN.exists():
+        shutil.rmtree(RUN)
+    shutil.copytree(CONFIG, RUN)
+    shutil.copy2(IMAGES, RUN / 'images.yml')
+    os.chmod(RUN, 0o700)
+    fence_vk()
+    start_app()
+    try:
+        dns_point('tw')
+    except Exception as error:
+        log('DNS не переключён: ' + str(error))
+
+
+def deactivate():
+    if not ACTIVE.exists():
+        log('и так в режиме ожидания')
+        return
+    if RUN.exists():
+        result = compose('rm', '-s', '-f', *SERVICES)
+        if result.returncode != 0:
+            raise RuntimeError('не удалось остановить приложение: ' + result.stderr.strip()[-500:])
+    # Забор НЕ включаем: rsync --delete стёр бы фото, загруженные на резерве, раньше,
+    # чем их перенесут на vk-hotel. Его включает `unhold` — последний шаг возврата.
+    ACTIVE.replace(LAST_ACTIVE)
+    log('РЕЖИМ ОЖИДАНИЯ: приложение на tw-hotel остановлено; забор выключен до unhold')
+
+
+def watch():
+    log('сторож запущен')
+    down_since = None
+    last_fence = last_ensure = 0.0
+    while True:
+        now = time.monotonic()
+        try:
+            if HOLD.exists():
+                # Ручной режим (возврат, работы, учения): ни DNS, ни контейнеры, ни vk-hotel.
+                down_since = None
+            elif ACTIVE.exists():
+                down_since = None
+                if now - last_fence >= FENCE_EVERY:
+                    last_fence = now
+                    if vk_alive():
+                        log('vk-hotel отвечает, а главный — tw-hotel: гашу приложение на vk-hotel')
+                        fence_vk()
+                if now - last_ensure >= ENSURE_EVERY:
+                    last_ensure = now
+                    start_app()
+                    dns_point('tw')
+            elif vk_alive():
+                if down_since is not None:
+                    log('vk-hotel снова отвечает')
+                down_since = None
+            else:
+                if down_since is None:
+                    down_since = now
+                    log('vk-hotel не отвечает')
+                elif now - down_since >= DOWN_AFTER:
+                    if leader_here():
+                        activate('vk-hotel не отвечает %d с, лидер базы — pms-tw' % int(now - down_since))
+                    elif int(now - down_since) % 60 < INTERVAL:
+                        log('vk-hotel не отвечает %d с, но лидер базы не здесь — жду' % int(now - down_since))
+        except Exception as error:
+            log('ошибка сторожа: ' + str(error))
+        time.sleep(INTERVAL)
+
+
+def status():
+    print('режим:           ', 'РАБОЧИЙ (' + ACTIVE.read_text().strip() + ')' if ACTIVE.exists() else 'ожидание')
+    print('автопереключение:', 'ВЫКЛЮЧЕНО (HOLD)' if HOLD.exists() else 'включено')
+    print('лидер базы здесь:', 'да' if leader_here() else 'нет')
+    print('vk-hotel отвечает:', 'да' if vk_alive() else 'НЕТ')
+    try:
+        record = dns_record()
+        print('DNS', HOST + ':', record['data'].get('value'), 'TTL', record.get('ttl'))
+    except Exception as error:
+        print('DNS: ошибка', error)
+    for mode in PULL_MODES:
+        mark = BASE / ('last-' + mode + '.ok')
+        print('копия', mode.ljust(7), mark.read_text().strip() if mark.exists() else 'не было')
+    if RUN.exists() and ACTIVE.exists():
+        print(compose('ps', '--format', 'table {{.Service}}\t{{.Status}}').stdout)
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else 'status'
+    if command == 'watch':
+        watch()
+    elif command == 'status':
+        status()
+    elif command == 'activate':
+        activate('вручную')
+    elif command == 'deactivate':
+        deactivate()
+    elif command == 'hold':
+        HOLD.write_text(time.strftime('%Y-%m-%dT%H:%M:%S%z') + '\n')
+        log('автопереключение выключено (HOLD)')
+    elif command == 'unhold':
+        HOLD.unlink(missing_ok=True)
+        if not ACTIVE.exists():
+            timers('start')
+        log('автопереключение включено' + ('' if ACTIVE.exists() else ', забор включён'))
+    elif command == 'dns' and len(argv) == 3 and argv[2] in IP:
+        if not dns_point(argv[2]):
+            print('DNS уже указывает на', argv[2])
+    elif command == 'fence-vk':
+        sys.exit(0 if fence_vk() else 1)
+    else:
+        print('kars-hotel-standby status | watch | activate | deactivate | hold | unhold | dns vk|tw | fence-vk')
+        sys.exit(2)
+
+
+if __name__ == '__main__':
+    main(sys.argv)
