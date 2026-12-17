@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { differenceInDays, parseISO } from 'date-fns';
 import classes from './Timeline.module.css';
 import { BOOKING_STATUS, BOOKING_SOURCE } from '../../constants';
@@ -171,6 +171,17 @@ function getConflict(bookings, roomId, checkIn, checkOut, excludeId, roomCapacit
   return overlapping[0] ?? null;
 }
 
+function channelGuestLines(booking) {
+  const guests = booking.channelGuests;
+  if (!Array.isArray(guests)) return [];
+  const labels = { ADULT: 'Взрослый', CHILD: 'Ребёнок', INFANT: 'Инфант' };
+  return guests.map(guest => {
+    const details = [guest.fullName, labels[guest.category]];
+    if (!guest.occupiesPlace) details.push('Без места', guests[guest.adultIndex]?.fullName);
+    return details.filter(Boolean).join(' · ');
+  });
+}
+
 function bookingFormValues(booking) {
   return {
     guestName: booking.guestName || '', phone: booking.phone || '', email: booking.email || '',
@@ -186,6 +197,7 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
   // hotel staff can view them but cannot cancel them locally. The backend enforces
   // this too (403); we hide the action here so the user never hits that error.
   const isChannelManaged = !!booking?.channelManaged;
+  const guestLines = isChannelManaged ? channelGuestLines(booking) : [];
 
   const initialForm = bookingFormValues(booking);
   const [form, setForm] = useState(initialForm);
@@ -497,14 +509,10 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
                   ))}
                 </Select>
               </div>
-              {isChannelManaged && booking.channelGuests?.length > 0 ? (
+              {guestLines.length > 0 ? (
                 <div className={classes.formGroup} style={{ gridColumn: '1 / -1' }}>
-                  <div className={classes.formLabel}>Гостей {booking.channelGuests.length} · Занято мест {Number(form.adults) + Number(form.children)}</div>
-                  {booking.channelGuests.map((guest, index) => (
-                    <div key={index}>{guest.fullName} · {guest.category === 'INFANT' ? 'Инфант' : guest.category === 'CHILD' ? 'Ребёнок' : 'Взрослый'}
-                      {!guest.occupiesPlace && <> · Без места · {booking.channelGuests[guest.adultIndex]?.fullName}</>}
-                    </div>
-                  ))}
+                  <div className={classes.formLabel}>Гостей {guestLines.length} · Занято мест {Number(form.adults) + Number(form.children)}</div>
+                  {guestLines.map((line, index) => <div key={index}>{line}</div>)}
                 </div>
               ) : <>
               {/* Число гостей брони из Kars Avia ведёт заявка Авии — здесь

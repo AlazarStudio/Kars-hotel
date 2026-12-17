@@ -47,10 +47,7 @@ function make() {
         }),
     },
     ratePlans: { partnerPlans: plans },
-    availability: {
-      priceByPlan: price,
-      check: async () => ({ bookable: true, restrictionsAllowed: true }),
-    },
+    availability: { priceByPlan: price },
     resolvePinnedRoom: room,
     pickAvailableRoom: room,
     reservations: { create: createReservation, findChannelReservation: replay },

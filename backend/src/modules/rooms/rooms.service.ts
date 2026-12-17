@@ -1,9 +1,4 @@
-import {
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ReservationStatus, RoomPartnerHold, RoomStatus } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
@@ -14,7 +9,7 @@ import {
   prismaErrorCode,
 } from '../../common/prisma/prisma-error';
 import { TenantContext } from '../../common/context/tenant-context';
-import { bedsForCreate, bedsForUpdate } from './room-beds';
+import { bedsForCreate, bedsForUpdate, type RoomBeds } from './room-beds';
 import { assertRoomFitsCategory } from './room-capacity';
 import { CreateRoomDto } from './dto/create-room.dto';
 import { UpdateRoomDto } from './dto/update-room.dto';
@@ -120,10 +115,7 @@ export class RoomsService {
          фонде номер ставит в тупик — подсказываем, где он. */
       if (prismaErrorCode(e) === PRISMA_UNIQUE_VIOLATION) {
         const archived = await this.prisma.forTenant((tx) =>
-          tx.room.findFirst({
-            where: { number: dto.number, archivedAt: { not: null } },
-            select: { id: true },
-          }),
+          tx.room.findFirst({ where: { number: dto.number, archivedAt: { not: null } }, select: { id: true } }),
         );
         if (archived) {
           throw new ConflictException(
@@ -430,11 +422,7 @@ export class RoomsService {
           .map(({ id, number }) => ({ id, number })),
         blocked: rooms
           .filter((r) => !r.archivedAt && liveByRoom.has(r.id))
-          .map((r) => ({
-            id: r.id,
-            number: r.number,
-            liveReservations: liveByRoom.get(r.id) ?? 0,
-          })),
+          .map((r) => ({ id: r.id, number: r.number, liveReservations: liveByRoom.get(r.id) ?? 0 })),
         notFound: unique.filter((id) => !found.has(id)),
       };
     });
@@ -451,6 +439,57 @@ export class RoomsService {
     }
     const { archived, blocked, notFound } = result;
     return { archived, blocked, notFound };
+  }
+
+  /**
+   * Массовая правка кроватей (17.12.2026). По просьбе заказчицы значения
+   * применяются сразу и одинаково ко всем выбранным номерам — без отдельного
+   * экрана проверки. Архивные номера не правим (как и одиночной правкой),
+   * неизвестные id называем в ответе. Журнал — одна запись на пачку, по
+   * образцу archive_many: сорок строк «номер изменён» вытеснили бы историю.
+   */
+  async updateBedsMany(ids: string[], beds: RoomBeds) {
+    const tenantId = TenantContext.getTenantIdOrThrow();
+    if (beds.singleBeds + beds.doubleBeds + beds.sofas === 0) {
+      throw new BadRequestException('Укажите хотя бы одну кровать или диван');
+    }
+    const unique = [...new Set(ids)];
+    const result = await this.prisma.forTenant(async (tx) => {
+      const rooms = await tx.room.findMany({
+        where: { id: { in: unique } },
+        select: { id: true, number: true, archivedAt: true },
+      });
+      const fresh = rooms.filter((r) => !r.archivedAt);
+      if (fresh.length) {
+        await tx.room.updateMany({
+          where: { id: { in: fresh.map((r) => r.id) }, archivedAt: null },
+          data: {
+            singleBeds: beds.singleBeds,
+            doubleBeds: beds.doubleBeds,
+            sofas: beds.sofas,
+            extraBeds: beds.extraBeds,
+          },
+        });
+      }
+      const found = new Set(rooms.map((r) => r.id));
+      return {
+        updated: fresh.map(({ id, number }) => ({ id, number })),
+        skippedArchived: rooms.filter((r) => r.archivedAt).map(({ id, number }) => ({ id, number })),
+        notFound: unique.filter((id) => !found.has(id)),
+      };
+    });
+    if (result.updated.length) {
+      await this.prisma.writeAuditLog({
+        tenantId,
+        entity: 'room',
+        action: 'update_beds_many',
+        diff: {
+          before: {},
+          after: { beds, rooms: result.updated.map((r) => r.number) },
+        },
+      });
+    }
+    return result;
   }
 
   /**
@@ -508,17 +547,11 @@ export class RoomsService {
         entityId: id,
         action: 'restore',
         diff: {
-          before: {
-            number: result.room.number,
-            archivedAt: result.room.archivedAt,
-            archivedBy: result.room.archivedBy,
-          },
+          before: { number: result.room.number, archivedAt: result.room.archivedAt, archivedBy: result.room.archivedBy },
           after: {
             isActive: true,
             archivedAt: null,
-            ...(result.room.roomType.archivedAt
-              ? { roomTypeRestored: result.room.roomType.id }
-              : {}),
+            ...(result.room.roomType.archivedAt ? { roomTypeRestored: result.room.roomType.id } : {}),
           },
         },
       });

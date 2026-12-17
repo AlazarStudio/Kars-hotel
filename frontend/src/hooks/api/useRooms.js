@@ -108,6 +108,17 @@ export function useArchiveRooms() {
   });
 }
 
+export function useUpdateRoomsBeds() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ids, ...beds }) => api.updateRoomsBeds(ids, beds),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: KEY });
+      qc.invalidateQueries({ queryKey: ['roomTypes'] });
+    },
+  });
+}
+
 export function useRestoreRoom() {
   const qc = useQueryClient();
   return useMutation({

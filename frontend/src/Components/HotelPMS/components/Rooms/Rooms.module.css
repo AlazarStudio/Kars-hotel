@@ -389,16 +389,24 @@
   cursor: pointer;
 }
 
-.catSelect {
-  background: transparent;
-  border: none;
-  padding: 0;
+.catCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
   color: #1E88E5;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  font-family: inherit;
+  user-select: none;
   white-space: nowrap;
+}
+.catCheck input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #1E88E5;
+  cursor: pointer;
 }
 
 /* Итог удаления — под строкой шапки, во всю ширину. */

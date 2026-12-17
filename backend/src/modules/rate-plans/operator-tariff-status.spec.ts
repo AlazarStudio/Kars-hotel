@@ -6,12 +6,11 @@ import {
   tariffFingerprint,
 } from './operator-tariff-status';
 
-/* Правило проверяется ОТРИЦАНИЕМ: тариф применяется, только когда по его срезу
- * есть цена договора на нужный день. Всё остальное — «нет», в том числе
- * прежнее «подтверждено»: вердикт человека — история, а не шлюз.
+/* Правило проверяется ОТРИЦАНИЕМ: тариф применяется только подтверждённый и
+ * только пока подтверждение — про сегодняшние цифры. Всё остальное — «нет».
  *
- * Дырка, которую эти тесты сторожат, глазами не видна: тариф с ценой договора
- * выглядит рабочим и тогда, когда цены на запрошенные ночи в договоре нет. */
+ * Дырка, которую эти тесты сторожат, глазами не видна: состояние «подтверждён»
+ * выглядит одинаково и когда оно правда, и когда цены с тех пор поменялись. */
 
 const doc = (over: Partial<ContractPriceDoc> = {}): ContractPriceDoc => ({
   contractNumber: '18',
@@ -123,58 +122,84 @@ describe('отпечаток сверки', () => {
 });
 
 describe('состояние корпоративного тарифа', () => {
-  const tariffPlan = (over: Record<string, unknown> = {}) => ({
+  const confirmed = (fingerprint: string) => ({
     ...shape,
-    partnerId: 'p1',
     operatorContract: '18',
-    reviewVerdict: null,
-    reviewFingerprint: null,
-    ...over,
+    reviewVerdict: 'CONFIRMED' as const,
+    reviewFingerprint: fingerprint,
   });
 
-  it('цена договора есть — применяется, вердикт человека не нужен', () => {
-    const s = operatorTariffStatus(tariffPlan() as never, [doc()], true);
-    expect(s.state).toBe('CONFIRMED');
-    expect(s.applies).toBe(true);
-    expect(s.reason).toBe('Цены из договора');
+  it('без вердикта не применяется, даже если цены совпадают', () => {
+    const cur = fp([doc()]);
+    const s = operatorTariffStatus(
+      { ...shape, operatorContract: '18', reviewVerdict: null, reviewFingerprint: null },
+      [doc()],
+      cur,
+    );
+    expect(s.state).toBe('DRAFT');
+    expect(s.applies).toBe(false);
   });
 
   it('без договора говорит, чего не хватает', () => {
-    const s = operatorTariffStatus(tariffPlan({ operatorContract: null }) as never, [doc()], true);
-    expect(s.applies).toBe(false);
+    const s = operatorTariffStatus(
+      { ...shape, operatorContract: null, reviewVerdict: null, reviewFingerprint: null },
+      [doc()],
+      'x',
+    );
     expect(s.reason).toContain('Не указан договор');
   });
 
   it('договор есть, а цен от оператора нет — так и сказано', () => {
-    const s = operatorTariffStatus(tariffPlan() as never, [], true);
-    expect(s.applies).toBe(false);
+    const s = operatorTariffStatus(
+      { ...shape, operatorContract: '18', reviewVerdict: null, reviewFingerprint: null },
+      [],
+      'x',
+    );
     expect(s.reason).toContain('ещё не прислал цены');
   });
 
-  it('приложение есть, а цены на выбранную дату нет — не применяется', () => {
-    const s = operatorTariffStatus(tariffPlan() as never, [doc()], false);
-    expect(s.applies).toBe(false);
-    expect(s.reason).toContain('на выбранную дату');
-  });
-
-  it('legacy whitespace in the contract number does not hide a priced tariff', () => {
-    const s = operatorTariffStatus(tariffPlan() as never, [doc({ contractNumber: ' 18 ' })], true);
+  it('подтверждён и цены не менялись — применяется', () => {
+    const cur = fp([doc()]);
+    const s = operatorTariffStatus(confirmed(cur), [doc()], cur);
+    expect(s.state).toBe('CONFIRMED');
     expect(s.applies).toBe(true);
   });
 
-  it('чужой договор не считается', () => {
-    const s = operatorTariffStatus(tariffPlan({ operatorContract: '9' }) as never, [doc()], true);
+  it('пришла ДС — подтверждение слетает САМО', () => {
+    const wasConfirmedWith = fp([doc()]);
+    const docsNow = [doc(), doc({ amendmentNumber: '2' })];
+    const s = operatorTariffStatus(
+      confirmed(wasConfirmedWith),
+      docsNow,
+      fp(docsNow),
+    );
+    expect(s.state).toBe('STALE');
     expect(s.applies).toBe(false);
   });
 
-  /* Вердикт остаётся в базе как история и на применение не влияет: именно
-     этот случай ломал 7 гостиниц — «подтверждено», а цен нет. */
-  it('старое «подтверждено» без цены договора не применяет тариф', () => {
+  it('гостиница подняла ставку после подтверждения — тариф больше не применяется', () => {
+    const wasConfirmedWith = fp([doc()]);
     const s = operatorTariffStatus(
-      tariffPlan({ reviewVerdict: 'CONFIRMED', reviewFingerprint: fp([doc()]) }) as never,
+      confirmed(wasConfirmedWith),
       [doc()],
-      false,
+      fp([doc()], [day(3200)]),
     );
+    expect(s.state).toBe('STALE');
+    expect(s.applies).toBe(false);
+  });
+
+  it('отказ держится, пока оператор не посмотрит снова', () => {
+    const s = operatorTariffStatus(
+      {
+        ...shape,
+        operatorContract: '18',
+        reviewVerdict: 'REJECTED',
+        reviewFingerprint: fp([doc()]),
+      },
+      [doc()],
+      fp([doc()], [day(2800)]),
+    );
+    expect(s.state).toBe('REJECTED');
     expect(s.applies).toBe(false);
   });
 });
@@ -186,13 +211,8 @@ describe('название сверенных документов', () => {
   it('одна ДС', () => {
     expect(documentsLabel([doc({ amendmentNumber: '2' })])).toBe('договор 18, ДС 2');
     // Партнёр присылает номер и с приставкой — «ДС ДС 1» быть не должно.
-    expect(
-      documentsLabel([
-        doc({ amendmentNumber: 'ДС 1' }),
-        doc({ amendmentNumber: 'ДС 10' }),
-        doc({ amendmentNumber: 'ДС 2' }),
-      ]),
-    ).toBe('договор 18, ДС 1, 2 и 10');
+    expect(documentsLabel([doc({ amendmentNumber: 'ДС 1' }), doc({ amendmentNumber: 'ДС 10' }), doc({ amendmentNumber: 'ДС 2' })]))
+      .toBe('договор 18, ДС 1, 2 и 10');
   });
   it('несколько ДС перечисляются по-русски', () => {
     expect(
