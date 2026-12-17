@@ -19,14 +19,20 @@ import { UpdateReservationDto } from './dto/update-reservation.dto';
 import { allocatePlace, placesOf, type PlaceHolder } from './room-places';
 import type { PartnerStayInfo } from './stay-times';
 import { SwapReservationsDto } from './dto/swap-reservations.dto';
-import { parseISO, format } from 'date-fns';
 import { mealCostOf, mealTermsOf } from '../rate-plans/meal-terms';
+
+// PostgreSQL DATE — календарный день. Локальная полночь в UTC+3 при
+// передаче через Prisma становится предыдущим днём в базе с часовым поясом UTC.
+function reservationDay(value: string | Date): string {
+  return (typeof value === 'string' ? value : value.toISOString()).slice(0, 10);
+}
 
 const VALID_SOURCES = ['DIRECT', 'PHONE', 'ONLINE', 'OTA', 'CORPORATE'];
 const VALID_STATUSES = ['NEW', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW'];
 export const RESERVATION_CREATE_REJECTED_CODE = 'RESERVATION_CREATE_REJECTED';
 
 export interface ReservationChannelContext {
+  channelGuests?: readonly { fullName: string; category: string; occupiesPlace: boolean; adultIndex?: number }[];
   partnerId: string;
   idempotency?: { key: string; payloadHash: string };
 }
@@ -99,9 +105,9 @@ export class ReservationsService {
     reservationId: string,
   ): Promise<{ guestsBooked: number; guestsArrived: number }> {
     const rows = await this.prisma.admin.$queryRaw<
-      { adults: number; children: number }[]
-    >`SELECT adults, children FROM reservation WHERE id = ${reservationId}::uuid LIMIT 1`;
-    const booked = (rows[0]?.adults ?? 0) + (rows[0]?.children ?? 0);
+      { adults: number; children: number; headcount: number | null }[]
+    >`SELECT adults, children, jsonb_array_length(channel_guests) AS headcount FROM reservation WHERE id = ${reservationId}::uuid LIMIT 1`;
+    const booked = rows[0]?.headcount || (rows[0]?.adults ?? 0) + (rows[0]?.children ?? 0);
     return { guestsBooked: booked, guestsArrived: booked };
   }
 
@@ -123,8 +129,8 @@ export class ReservationsService {
         ? dto.status.toUpperCase()
         : 'CONFIRMED';
 
-    const checkIn = parseISO(dto.checkIn);
-    const checkOut = parseISO(dto.checkOut);
+    const checkIn = reservationDay(dto.checkIn);
+    const checkOut = reservationDay(dto.checkOut);
     const rejected = (message: string) =>
       channel?.idempotency ? { message, code: RESERVATION_CREATE_REJECTED_CODE } : message;
 
@@ -196,7 +202,7 @@ export class ReservationsService {
           status, source, adults, children,
           notes, total_price, rate_plan_id, place_number, channel_managed,
           partner_id, partner_idempotency_key, partner_payload_hash, guest_kind, version,
-          arrival_at, departure_at, flight
+          arrival_at, departure_at, flight, channel_guests
         ) VALUES (
           ${tenantId}::uuid,
           ${dto.roomId}::uuid,
@@ -204,8 +210,8 @@ export class ReservationsService {
           ${dto.guestName},
           ${dto.phone ?? null},
           ${dto.email ?? null},
-          ${dto.checkIn}::date,
-          ${dto.checkOut}::date,
+          ${checkIn}::date,
+          ${checkOut}::date,
           ${initialStatus}::"ReservationStatus",
           ${source}::"ReservationSource",
           ${dto.adults},
@@ -222,7 +228,8 @@ export class ReservationsService {
           1,
           ${stay.arrivalAt ?? null},
           ${stay.departureAt ?? null},
-          ${stay.flight ?? null}
+          ${stay.flight ?? null},
+          ${channel?.channelGuests ? JSON.stringify(channel.channelGuests) : null}::jsonb
         )
         RETURNING id, status, version, place_number
       `;
@@ -342,7 +349,7 @@ export class ReservationsService {
   async update(
     id: string,
     dto: UpdateReservationDto,
-    opts: { fromChannel?: boolean; stay?: PartnerStayInfo } = {},
+    opts: { fromChannel?: boolean; stay?: PartnerStayInfo; channelGuests?: ReservationChannelContext['channelGuests'] } = {},
   ) {
     const tenantId = TenantContext.getTenantIdOrThrow();
 
@@ -431,8 +438,8 @@ export class ReservationsService {
 
       // 3. Resolve final values
       const roomId = dto.roomId ?? cur.room_id;
-      const checkIn = dto.checkIn ? parseISO(dto.checkIn) : cur.check_in;
-      const checkOut = dto.checkOut ? parseISO(dto.checkOut) : cur.check_out;
+      const checkIn = reservationDay(dto.checkIn ?? cur.check_in);
+      const checkOut = reservationDay(dto.checkOut ?? cur.check_out);
 
       if (checkOut <= checkIn) {
         return { ok: false, reason: 'DATE_CONFLICT' };
@@ -535,8 +542,6 @@ export class ReservationsService {
       }
 
       // 6. Update — bump version atomically
-      const checkInStr = format(checkIn, 'yyyy-MM-dd');
-      const checkOutStr = format(checkOut, 'yyyy-MM-dd');
       const guestName = dto.guestName ?? cur.guest_name;
       const phone = dto.phone !== undefined ? dto.phone || null : cur.phone;
       const email = dto.email !== undefined ? dto.email || null : cur.email;
@@ -560,8 +565,8 @@ export class ReservationsService {
         UPDATE reservation SET
           room_id      = ${roomId}::uuid,
           room_type_id = ${roomTypeId}::uuid,
-          check_in     = ${checkInStr}::date,
-          check_out    = ${checkOutStr}::date,
+          check_in     = ${checkIn}::date,
+          check_out    = ${checkOut}::date,
           guest_name   = ${guestName},
           phone        = ${phone},
           email        = ${email},
@@ -575,6 +580,7 @@ export class ReservationsService {
           arrival_at   = ${arrivalAt},
           departure_at = ${departureAt},
           flight       = ${flight},
+          channel_guests = COALESCE(${opts.fromChannel && opts.channelGuests ? JSON.stringify(opts.channelGuests) : null}::jsonb, channel_guests),
           version      = version + 1
         WHERE id = ${id}::uuid
         RETURNING id, version, status
@@ -587,8 +593,8 @@ export class ReservationsService {
          правки хранила только новый статус и номер версии. */
       const was: Record<string, unknown> = {
         roomId: cur.room_id,
-        checkIn: format(cur.check_in, 'yyyy-MM-dd'),
-        checkOut: format(cur.check_out, 'yyyy-MM-dd'),
+        checkIn: reservationDay(cur.check_in),
+        checkOut: reservationDay(cur.check_out),
         guestName: cur.guest_name,
         phone: cur.phone,
         email: cur.email,
@@ -605,8 +611,8 @@ export class ReservationsService {
       };
       const now: Record<string, unknown> = {
         roomId,
-        checkIn: checkInStr,
-        checkOut: checkOutStr,
+        checkIn,
+        checkOut,
         guestName,
         phone,
         email,
@@ -1219,8 +1225,8 @@ export class ReservationsService {
   private async overlapping(
     tx: { $queryRaw: PrismaService['$queryRaw'] },
     roomId: string,
-    checkIn: Date,
-    checkOut: Date,
+    checkIn: string,
+    checkOut: string,
     excludeId: string | null,
   ): Promise<PlaceHolder[]> {
     const rows = excludeId

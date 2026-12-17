@@ -1,4 +1,9 @@
+import { Type } from 'class-transformer';
+import { ChannelGuestDto } from './channel-guest.dto';
 import {
+  ArrayMaxSize,
+  IsArray,
+  ValidateNested,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -30,6 +35,13 @@ import {
  * и это `roomId`.
  */
 export class ConnectUpdateReservationDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ValidateNested({ each: true })
+  @Type(() => ChannelGuestDto)
+  channelGuests?: ChannelGuestDto[];
+
   @ApiPropertyOptional({ example: '2026-09-22', description: 'Дата заезда' })
   @IsOptional()
   @IsISO8601()

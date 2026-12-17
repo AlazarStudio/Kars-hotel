@@ -78,7 +78,7 @@ const folioNameRipe = Prisma.sql`
 
 async function anonymizeGuests(tx: Tx, ripe: Prisma.Sql) {
   const rows = await tx.$queryRaw<Array<{ id: string; tenant_id: string }>>`
-    UPDATE reservation SET guest_name = ${ANONYMIZED_GUEST}, phone = NULL, email = NULL, notes = NULL
+    UPDATE reservation SET guest_name = ${ANONYMIZED_GUEST}, phone = NULL, email = NULL, notes = NULL, channel_guests = NULL
       FROM (${ripe}) ripe WHERE reservation.id = ripe.id
     RETURNING reservation.id, reservation.tenant_id`;
   const ids = rows.map((r) => r.id);

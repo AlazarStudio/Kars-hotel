@@ -49,6 +49,17 @@ function service(row: object | null) {
 }
 
 describe('Партнёрский API — только свои брони', () => {
+  it('возвращает трёх гостей и два места, в том числе инфанта без места', async () => {
+    const channelGuests = [
+      { fullName: 'Adult', category: 'ADULT', occupiesPlace: true },
+      { fullName: 'Child', category: 'CHILD', occupiesPlace: true },
+      { fullName: 'Infant', category: 'INFANT', occupiesPlace: false, adultIndex: 0 },
+    ];
+    const svc = service({ ...ROW, channelManaged: true, partnerId: 'p-avia', adults: 1, children: 1, channelGuests });
+    expect(await svc.getReservation('h1', 'r1', 'p-avia')).toMatchObject({ adults: 1, children: 1, channelGuests });
+    expect(await svc.getFacts('h1', 'r1', 'p-avia')).toMatchObject({ guestsBooked: 3, guestsArrived: 3 });
+  });
+
   it('своя бронь — читается', async () => {
     const r = await service({ ...ROW, channelManaged: true, partnerId: 'p-avia' }).getReservation(
       'h1',

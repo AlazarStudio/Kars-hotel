@@ -25,6 +25,7 @@ export interface TimelineReservation {
   id: string;
   roomId: string;
   guestName: string;
+  channelGuests?: { fullName: string; category: string; occupiesPlace: boolean; adultIndex?: number }[];
   upgradeWish: boolean;
   upgradeOffer: { category: string; surcharge: number } | null;
   phone: string | null;

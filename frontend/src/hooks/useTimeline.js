@@ -56,6 +56,7 @@ function transformTimeline(data) {
           id: res.id,
           roomId: room.id,
           guestName: res.guestName,
+          channelGuests: res.channelGuests,
           upgradeWish: res.upgradeWish,
           upgradeOffer: res.upgradeOffer,
           phone: res.phone ?? '',

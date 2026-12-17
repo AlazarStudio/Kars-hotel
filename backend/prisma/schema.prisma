@@ -894,6 +894,8 @@ model Reservation {
   room        Room              @relation(fields: [roomId], references: [id])
   roomTypeId  String            @map("room_type_id") @db.Uuid
   guestName   String            @map("guest_name")
+  /// Именной состав от партнёра, включая младенцев без отдельного места.
+  channelGuests Json? @map("channel_guests")
   phone       String?
   email       String?
   checkIn     DateTime          @map("check_in") @db.Date

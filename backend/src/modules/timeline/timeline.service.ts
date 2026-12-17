@@ -35,6 +35,7 @@ interface RawReservationRow {
   id: string;
   room_id: string;
   guest_name: string;
+  channel_guests?: { fullName: string; category: string; occupiesPlace: boolean; adultIndex?: number }[] | null;
   upgrade_wish: boolean;
   upgrade_offer: { category: string; surcharge: number } | null;
   phone: string | null;
@@ -148,7 +149,7 @@ export class TimelineService {
         SELECT
           id,
           room_id,
-          guest_name,
+          guest_name, channel_guests,
           upgrade_wish,
           upgrade_offer,
           phone,
@@ -189,6 +190,7 @@ export class TimelineService {
           id: r.id,
           roomId: r.room_id,
           guestName: r.guest_name,
+          channelGuests: r.channel_guests ?? undefined,
           upgradeWish: r.upgrade_wish,
           upgradeOffer: r.upgrade_offer,
           phone: r.phone,

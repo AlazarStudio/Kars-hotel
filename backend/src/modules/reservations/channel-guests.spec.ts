@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { TenantContext } from '../../common/context/tenant-context';
 import { ReservationsService } from './reservations.service';
 
@@ -61,6 +61,13 @@ const run = (svc: ReservationsService, dto: object, opts?: { fromChannel?: boole
     } as never,
     () => svc.update('r1', { version: 1, ...dto } as never, opts),
   );
+
+it('сравнивает новый заезд и сохранённый выезд как календарные дни', async () => {
+  await expect(run(make(), { checkIn: '2026-10-25' }, { fromChannel: true })).rejects.toBeInstanceOf(
+    ConflictException,
+  );
+  await expect(run(make(), { checkIn: '2026-10-24' }, { fromChannel: true })).rejects.toBe(NEXT);
+});
 
 describe('число гостей брони из Kars Avia', () => {
   it.each([

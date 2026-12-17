@@ -103,6 +103,18 @@ describe('partner creation HTTP boundary', () => {
     },
   );
 
+  it('replays a guest roster after JSONB reordered object keys', async () => {
+    const { svc, replay } = make();
+    replay.mockResolvedValue(CREATED);
+    const adult = { category: 'ADULT', occupiesPlace: true, fullName: 'Adult' } as const;
+    const infant = { category: 'INFANT', occupiesPlace: false, fullName: 'Infant', adultIndex: 0 } as const;
+    await create(svc, { ...DTO, channelGuests: [adult, infant] });
+    await create(svc, { ...DTO, channelGuests: [adult, {
+      adultIndex: 0, fullName: 'Infant', occupiesPlace: false, category: 'INFANT',
+    }] });
+    expect(replay.mock.calls[0][0]).toEqual(replay.mock.calls[1][0]);
+  });
+
   it('accepts a 200-character ASCII token', async () => {
     const { svc } = make();
     expect(await create(svc, DTO, 'a'.repeat(200))).toMatchObject(CREATED);

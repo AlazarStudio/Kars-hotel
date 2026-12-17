@@ -497,6 +497,16 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
                   ))}
                 </Select>
               </div>
+              {isChannelManaged && booking.channelGuests?.length > 0 ? (
+                <div className={classes.formGroup} style={{ gridColumn: '1 / -1' }}>
+                  <div className={classes.formLabel}>Гостей {booking.channelGuests.length} · Занято мест {Number(form.adults) + Number(form.children)}</div>
+                  {booking.channelGuests.map((guest, index) => (
+                    <div key={index}>{guest.fullName} · {guest.category === 'INFANT' ? 'Инфант' : guest.category === 'CHILD' ? 'Ребёнок' : 'Взрослый'}
+                      {!guest.occupiesPlace && <> · Без места · {booking.channelGuests[guest.adultIndex]?.fullName}</>}
+                    </div>
+                  ))}
+                </div>
+              ) : <>
               {/* Число гостей брони из Kars Avia ведёт заявка Авии — здесь
                   только видно (сервер правку тоже не примет, 23.10.2026). */}
               <div className={classes.formGroup}>
@@ -509,6 +519,7 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
                 <NumberInput decimal={false} className={classes.formInput} value={form.children} onChange={(v) => set('children')({ target: { value: v == null ? '' : String(v) } })} min="0" max="5"
                   readOnly={isChannelManaged} title={isChannelManaged ? 'Меняется в заявке Kars Avia' : undefined} />
               </div>
+              </>}
               {isChannelManaged && (
                 <div className={classes.formLabel} style={{ gridColumn: '1 / -1', textTransform: 'none', fontWeight: 400 }}>
                   Бронь из Kars Avia: число гостей меняется в заявке Kars Avia.

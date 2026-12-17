@@ -1,4 +1,9 @@
+import { Type } from 'class-transformer';
+import { ChannelGuestDto } from './channel-guest.dto';
 import {
+  ArrayMaxSize,
+  IsArray,
+  ValidateNested,
   IsDateString,
   IsIn,
   IsEmail,
@@ -25,6 +30,13 @@ import {
  * connectivity layer auto-picks any free room in the category.
  */
 export class ConnectCreateReservationDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @ValidateNested({ each: true })
+  @Type(() => ChannelGuestDto)
+  channelGuests?: ChannelGuestDto[];
+
   @ApiProperty({ format: 'uuid', description: 'Room category (PMS roomType) id' })
   @IsUUID()
   categoryId!: string;

@@ -25,6 +25,7 @@ import {
 import { freeRoomPlaces, roomFits, type PlaceHolder } from '../reservations/room-places';
 import { ConnectAvailabilityDto } from './dto/connect-availability.dto';
 import { ConnectRoomAvailabilityDto } from './dto/connect-room-availability.dto';
+import { validateChannelGuests } from './dto/channel-guest.dto';
 import { ConnectCreateReservationDto } from './dto/connect-create-reservation.dto';
 import { ConnectUpdateReservationDto } from './dto/connect-update-reservation.dto';
 import { ConnectReservationMealsDto } from './dto/connect-reservation-meals.dto';
@@ -628,7 +629,8 @@ export class ConnectivityService {
     partnerId: string,
     idempotencyKey?: string | string[],
   ) {
-    const channel: ReservationChannelContext = { partnerId };
+    validateChannelGuests(dto.channelGuests);
+    const channel: ReservationChannelContext = { partnerId, channelGuests: dto.channelGuests };
     if (idempotencyKey !== undefined) {
       if (
         typeof idempotencyKey !== 'string' ||
@@ -638,9 +640,12 @@ export class ConnectivityService {
           'X-Idempotency-Key must be a 1–200 character ASCII token (letters, digits, . _ : -)',
         );
       }
-      // DTO содержит только скалярные поля: порядок ключей JSON не меняет запрос.
-      const original = JSON.stringify(
-        Object.fromEntries(Object.entries(dto).sort(([a], [b]) => a.localeCompare(b))),
+      // Avia повторяет запрос из JSONB. Ключи объектов могут поменяться местами,
+      // но порядок гостей значим для ссылки инфанта на взрослого.
+      const original = JSON.stringify(dto, (_key, value) =>
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+          : value,
       );
       channel.idempotency = {
         key: idempotencyKey,
@@ -887,6 +892,7 @@ export class ConnectivityService {
     /* Заодно убеждаемся, что бронь принадлежит ЭТОЙ гостинице: RLS не пустит
        к чужой, и `getReservation` бросит «не найдено» раньше правки. */
     const before = await this.getReservation(slug, id, partnerId);
+    validateChannelGuests(dto.channelGuests);
 
     const row = await this.prisma.forTenantExplicit(tenant.id, (tx) =>
       tx.reservation.findUnique({
@@ -918,6 +924,7 @@ export class ConnectivityService {
         } as never,
         {
           fromChannel: true,
+          channelGuests: dto.channelGuests,
           stay: { arrivalAt: dto.arrivalAt, departureAt: dto.departureAt, flight: dto.flight },
         },
       ),
@@ -1074,7 +1081,7 @@ export class ConnectivityService {
   async getFacts(slug: string, id: string, partnerId: string) {
     const r = await this.getReservation(slug, id, partnerId);
     const arrived = r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT';
-    const guestsBooked = r.adults + r.children;
+    const guestsBooked = r.channelGuests?.length || r.adults + r.children;
     return {
       reservationId: r.id,
       status: r.status,
@@ -1839,6 +1846,7 @@ export class ConnectivityService {
     r: {
       id: string;
       guestName: string;
+      channelGuests?: unknown;
       phone: string | null;
       roomId: string;
       roomTypeId: string;
@@ -1871,6 +1879,7 @@ export class ConnectivityService {
       roomNumber: r.room?.number ?? null,
       placeNumber: r.placeNumber,
       guestName: r.guestName,
+      channelGuests: Array.isArray(r.channelGuests) ? r.channelGuests : undefined,
       phone: r.phone,
       checkIn: r.checkIn.toISOString().slice(0, 10),
       checkOut: r.checkOut.toISOString().slice(0, 10),

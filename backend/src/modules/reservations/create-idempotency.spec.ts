@@ -109,7 +109,7 @@ function make() {
 const create = (
   svc: ReservationsService,
   channel?: ReservationChannelContext,
-  dto = DTO,
+  dto: Parameters<ReservationsService['create']>[0] = DTO,
   tenantId = 't1',
 ) =>
   TenantContext.run({ tenantId, userId: '', roleCode: 'CHANNEL_MANAGER', permissions: [] }, () =>
@@ -117,6 +117,25 @@ const create = (
   );
 
 describe('durable partner reservation idempotency', () => {
+  it('stores the infant in the guest roster without allocating a third place', async () => {
+    const { service, rows } = make();
+    const channelGuests = [
+      { fullName: 'Adult', category: 'ADULT', occupiesPlace: true },
+      { fullName: 'Child', category: 'CHILD', occupiesPlace: true },
+      { fullName: 'Baby', category: 'INFANT', occupiesPlace: false, adultIndex: 0 },
+    ];
+    await create(service(), { ...CHANNEL, channelGuests } as ReservationChannelContext, { ...DTO, adults: 1, children: 1 });
+    expect(rows[0]).toMatchObject({ adults: 1, children: 1, channel_guests: JSON.stringify(channelGuests) });
+  });
+
+  it('checks the same calendar days it inserts when the previous stay ends on arrival', async () => {
+    const { service, calls, rows } = make();
+    await create(service(), CHANNEL, { ...DTO, checkIn: '2026-12-15', checkOut: '2026-12-16' });
+    const overlap = calls.find(({ sql }) => sql.includes('check_out >'));
+    expect(overlap?.values).toEqual([DTO.roomId, rows[0].check_out, rows[0].check_in]);
+    expect(rows[0]).toMatchObject({ check_in: '2026-12-15', check_out: '2026-12-16' });
+  });
+
   it('marks an allocation refusal only when no reservation was inserted', async () => {
     const { service, rows } = make();
     await create(service(), CHANNEL);
