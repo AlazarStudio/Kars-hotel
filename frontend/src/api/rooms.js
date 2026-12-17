@@ -60,3 +60,10 @@ export async function archiveRooms(ids) {
   const { data } = await api.post('/rooms/archive-many', { ids });
   return data;
 }
+
+/* Массовая правка кроватей (17.12.2026): одинаковые значения выбранным
+   номерам одним запросом. Ответ: updated, skippedArchived, notFound. */
+export async function updateRoomsBeds(ids, beds) {
+  const { data } = await api.patch('/rooms/bulk/beds', { ids, ...beds });
+  return data;
+}

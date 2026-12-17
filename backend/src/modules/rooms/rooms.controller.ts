@@ -17,6 +17,7 @@ import { CreateRoomDto } from './dto/create-room.dto';
 import { UpdateRoomDto } from './dto/update-room.dto';
 import { CreateManyRoomsDto } from './dto/create-many-rooms.dto';
 import { ArchiveManyRoomsDto } from './dto/archive-many-rooms.dto';
+import { UpdateRoomsBedsDto } from './dto/update-rooms-beds.dto';
 import { UpdateRoomStatusDto } from './dto/update-room-status.dto';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 
@@ -125,6 +126,17 @@ export class RoomsController {
   @ApiOperation({ summary: 'Восстановить номер из архива' })
   restore(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.restore(id);
+  }
+
+  /* Массовая правка кроватей (17.12.2026): выбранным в «Номерном фонде»
+     номерам ставится одинаковый набор кроватей. Номера в архиве пропускаются
+     и называются в ответе. Право — то же, что у одного номера. */
+  @Patch('bulk/beds')
+  @RequirePermissions('room.update')
+  @ApiOperation({ summary: 'Одинаково изменить кровати у нескольких номеров' })
+  updateBedsMany(@Body() dto: UpdateRoomsBedsDto) {
+    const { ids, ...beds } = dto;
+    return this.service.updateBedsMany(ids, beds);
   }
 
   /* Удаление «в архив» пачкой (28.10.2026): номера, отмеченные в «Номерном

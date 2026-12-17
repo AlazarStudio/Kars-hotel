@@ -2,11 +2,13 @@ import { useState } from 'react';
 import classes from './Rooms.module.css';
 import RoomTypeFormModal from './RoomTypeFormModal';
 import RoomFormModal from './RoomFormModal';
+import RoomBedsModal from './RoomBedsModal';
 import ConfirmDialog from '../../shared/ConfirmDialog';
 import formClasses from '../../shared/Form.module.css';
 import { useRoomSelection } from './useRoomSelection';
 import { useCollapsedCategories } from './useCollapsedCategories';
 import { archiveSummary, numberList, plural } from './room-range';
+import { bedsNotice, commonBeds } from './room-beds-bulk';
 import {
   ROOM_STATUS_CONFIG,
   bedsLabel,
@@ -26,6 +28,7 @@ import {
   useUpdateRoomStatus,
   useArchiveRoom,
   useArchiveRooms,
+  useUpdateRoomsBeds,
   useRestoreRoom,
 } from '../../../../hooks/api/useRooms';
 import { useRunDemoSeed } from '../../../../hooks/api/useDemoSeed';
@@ -51,9 +54,12 @@ function Rooms() {
   const archiveRoom = useArchiveRoom();
   const restoreRoom = useRestoreRoom();
   const archiveRooms = useArchiveRooms();
+  const updateRoomsBeds = useUpdateRoomsBeds();
   const selection = useRoomSelection();
   const collapsedCats = useCollapsedCategories();
   const [archiveResult, setArchiveResult] = useState(null);
+  const [bedsResult, setBedsResult] = useState(null);
+  const [bedsModal, setBedsModal] = useState(null);
   // Страница прокручена — под прилипшей шапкой нужна черта (см. .pageHeaderStuck).
   const [stuck, setStuck] = useState(false);
   const runDemoSeed = useRunDemoSeed();
@@ -81,6 +87,33 @@ function Rooms() {
   const stopSelection = () => {
     selection.stop();
     setArchiveResult(null);
+    setBedsResult(null);
+  };
+  /* Одна галочка в шапке категории: отметить все её номера (и войти в режим
+     выбора, если ещё не вошли) или снять их. */
+  const selectCategory = (ids, on) => {
+    if (on && !selection.active) selection.start();
+    selection.setMany(ids, on);
+    if (on) {
+      setArchiveResult(null);
+      setBedsResult(null);
+    }
+  };
+  const openBedsModal = () => {
+    if (!selectedRooms.length) return;
+    const { values, mixed } = commonBeds(selectedRooms);
+    setBedsResult(null);
+    setBedsModal({
+      ids: selectedRooms.map((r) => r.id),
+      numbers: selectedRooms.map((r) => r.number),
+      values,
+      mixed,
+    });
+  };
+  const applyBeds = async (beds) => {
+    if (!bedsModal?.ids?.length) return;
+    const res = await updateRoomsBeds.mutateAsync({ ids: bedsModal.ids, ...beds });
+    setBedsResult(bedsNotice(res));
   };
 
   /* Удаление пачкой: удалённые и пропавшие снимаются с выбора, номера с
@@ -208,6 +241,18 @@ function Rooms() {
                 Отмена
               </button>
               <button
+                key="sel-beds"
+                type="button"
+                className={classes.btnGhost}
+                onClick={openBedsModal}
+                disabled={selectedRooms.length === 0}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7v11" /><path d="M3 12h18v6" /><path d="M21 18v-6a3 3 0 0 0-3-3h-7v3" />
+                </svg>
+                Кровати
+              </button>
+              <button
                 key="sel-delete"
                 type="button"
                 className={classes.btnDelete}
@@ -263,8 +308,8 @@ function Rooms() {
             </>
           )}
         </div>
-        {selection.active && archiveResult && (
-          <div className={`${formClasses.notice} ${classes.selectionNotice}`}>{archiveResult}</div>
+        {selection.active && (archiveResult || bedsResult) && (
+          <div className={`${formClasses.notice} ${classes.selectionNotice}`}>{archiveResult || bedsResult}</div>
         )}
       </div>
 
@@ -313,17 +358,21 @@ function Rooms() {
                 <div className={classes.catPrice}>
                   {Number(cat.basePrice ?? 0).toLocaleString('ru-RU')} ₽
                 </div>
-                {selection.active ? (
-                  catIds.length > 0 && (
-                    <button
-                      type="button"
-                      className={classes.catSelect}
-                      onClick={() => selection.setMany(catIds, !allCatSelected)}
-                    >
-                      {allCatSelected ? 'Снять все' : 'Выбрать все в категории'}
-                    </button>
-                  )
-                ) : (
+                {catIds.length > 0 && (
+                  <label
+                    className={classes.catCheck}
+                    title={allCatSelected ? 'Снять все номера категории' : 'Выбрать все номера категории'}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allCatSelected}
+                      onChange={(e) => selectCategory(catIds, e.target.checked)}
+                      aria-label={`Выбрать все номера категории ${cat.name}`}
+                    />
+                    <span>Все</span>
+                  </label>
+                )}
+                {!selection.active && (
                   <>
                     <button
                       type="button"
@@ -520,6 +569,16 @@ function Rooms() {
           setRoomModal({ open: false, editing: null, defaultRoomTypeId: undefined });
           setConfirm({ type: 'room', target: room, name: room.number });
         }}
+      />
+
+      <RoomBedsModal
+        open={!!bedsModal}
+        count={bedsModal?.ids?.length ?? 0}
+        numbers={bedsModal?.numbers ?? []}
+        initial={bedsModal?.values}
+        mixed={!!bedsModal?.mixed}
+        onClose={() => setBedsModal(null)}
+        onSubmit={applyBeds}
       />
 
       <ConfirmDialog
