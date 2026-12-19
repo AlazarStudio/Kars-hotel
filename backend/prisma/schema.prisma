@@ -41,8 +41,13 @@ enum TenantPlan {
 /// Top-level isolation unit. One Tenant = one hotel property (or chain).
 /// NOT subject to tenant_id RLS — instead, access is filtered by JWT claims.
 model Tenant {
+  onboardingKey     String?    @unique @map("onboarding_key")
+  onboardingState   String?    @map("onboarding_state")
   id                String     @id @default(uuid()) @db.Uuid
   slug              String     @unique
+  /// Изолированная карточка экстранета. Ключ партнёра и объекта защищает от повторной регистрации.
+  extranetKey       String?    @unique @map("extranet_key")
+  extranetContent   Json?      @map("extranet_content") @db.JsonB
   name              String
   timezone          String     @default("Europe/Moscow")
   currency          String     @default("RUB")
@@ -680,6 +685,8 @@ model RatePlan {
   vatRate              Decimal?           @map("vat_rate") @db.Decimal(5, 2)
   /// Номер договора, который этот тариф воплощает — чтобы знать, с ЧЕМ сверять.
   operatorContract     String?            @map("operator_contract")
+  /// Explicitly accepted terms of a new direct hotel. No effect on legacy tariffs.
+  channelTerms         Json?              @map("channel_terms")
 
   /// Решение оператора: подтверждено или отклонено. null — ещё не смотрели.
   reviewVerdict        OperatorReviewVerdict? @map("review_verdict")
@@ -1153,6 +1160,8 @@ model Folio {
   tenantId      String      @map("tenant_id") @db.Uuid
   reservationId String      @unique @map("reservation_id") @db.Uuid
   status        FolioStatus @default(OPEN)
+  /// Включается только для новых обычных броней; старые счета остаются ручными.
+  automaticRoomCharges Boolean @default(false) @map("automatic_room_charges")
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
@@ -1177,7 +1186,10 @@ model FolioCharge {
   total       Decimal         @db.Decimal(12, 2)
   addedAt     DateTime        @default(now()) @map("added_at")
   addedBy     String?         @map("added_by") @db.Uuid
+  /// Ночь автоматического проживания; ручные строки имеют NULL.
+  serviceDate DateTime?       @map("service_date") @db.Date
 
+  @@unique([folioId, serviceDate])
   @@index([tenantId])
   @@index([folioId])
   @@map("folio_charge")
@@ -1192,10 +1204,13 @@ model Payment {
   type        PaymentType   @default(PAYMENT)
   method      PaymentMethod @default(CASH)
   amount      Decimal       @db.Decimal(12, 2)
+  /// Идентификатор повторяемой операции из кабинета; старые клиенты могут не передавать.
+  requestId   String?       @map("request_id") @db.Uuid
   note        String?
   receivedAt  DateTime      @default(now()) @map("received_at")
   receivedBy  String?       @map("received_by") @db.Uuid
 
+  @@unique([folioId, requestId])
   @@index([tenantId])
   @@index([folioId])
   @@map("payment")

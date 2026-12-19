@@ -59,6 +59,15 @@ const create = (svc: ConnectivityService, dto = DTO, key: string | string[] | un
   svc.createReservation('h1', dto, 'p-avia', key);
 
 describe('partner creation HTTP boundary', () => {
+  it('refuses the public price when the signed crew rate belongs to another account', async () => {
+    const { svc, partnerQuery, plans, createReservation } = make();
+    partnerQuery.mockResolvedValue({ partnerId: 'p-avia', guestKind: 'CREW', accountId: 'other' });
+    plans.mockResolvedValue([{ id: 'corporate', partnerId: 'p-avia', isActive: true,
+      guestKind: 'CREW', partnerAccountId: 'signed', channelTerms: { key: 'accepted' } } as never]);
+    await expect(create(svc, { ...DTO, guestKind: 'CREW' })).rejects.toThrow(ConflictException);
+    expect(createReservation).not.toHaveBeenCalled();
+  });
+
   it('marks a capacity rejection before creation as a definite rejected POST', async () => {
     const { svc, createReservation } = make();
     await expect(create(svc, { ...DTO, adults: 3 })).rejects.toMatchObject({

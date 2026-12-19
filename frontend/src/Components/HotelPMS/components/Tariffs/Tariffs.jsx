@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   format, startOfMonth,
@@ -1505,6 +1506,24 @@ function CorporateStatus({ plan }) {
   );
 }
 
+function renderAgreedPlan(plan, roomTypes) {
+  if (!plan.channelTerms) return null;
+  const terms = plan.channelTerms;
+  return <div className={classes.planPanel}>
+    <div className={classes.planPanelHeader}>
+      <div><div className={classes.planPanelTitle}>{plan.name}</div>
+        <div className={classes.planPanelMeta}>Экипажи · {MEAL_PLAN_LABELS[terms.mealPlan]} · с {terms.from} {terms.until && 'до ' + terms.until}</div>
+      </div>
+    </div>
+    <CorporateStatus plan={plan} />
+    <div style={{ padding: 18 }}>Цены по договору № {terms.number} · за ночь без НДС
+      {terms.cells.map(c => <p key={c.categoryId + ':' + c.occupancy}>
+        {roomTypes.find(rt => rt.id === c.categoryId)?.name} · {c.occupancy} чел. · <strong>{fmtRub(c.price / 100)} ₽</strong>
+      </p>)}
+    </div>
+  </div>;
+}
+
 function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
   const [tab, setTab] = useState('standard');
   const { data: seasons = [] } = useSeasons(plan.id);
@@ -1514,6 +1533,9 @@ function PlanPanel({ plan, roomTypes, onEditPlan, contractSheets, partners }) {
   }, [seasons]);
 
   useEffect(() => { setTab('standard'); }, [plan.id]);
+
+  const agreedPanel = renderAgreedPlan(plan, roomTypes);
+  if (agreedPanel) return agreedPanel;
 
   return (
     <div className={classes.planPanel}>
@@ -1927,7 +1949,7 @@ function Tariffs() {
   if (isLoading) {
     return (
       <div className={classes.root}>
-        <div className={classes.pageHeader}><div className={classes.pageTitle}>Тарифы</div></div>
+
         <div className={classes.loadingState}>Загрузка...</div>
       </div>
     );
@@ -1935,17 +1957,17 @@ function Tariffs() {
 
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <div className={classes.pageTitle}>Тарифы</div>
+      <SectionToolbar>
+
         <button className={classes.btnAdd} onClick={openNew}>
           <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
             <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           Новый план
         </button>
-      </div>
+      </SectionToolbar>
 
-      {partners.length > 0 && <PartnerTariffGuide />}
+      {partners.length > 0 && !plans.some(p => p.channelTerms) && <PartnerTariffGuide />}
 
       {plans.length === 0 ? (
         <div className={classes.emptyState}>

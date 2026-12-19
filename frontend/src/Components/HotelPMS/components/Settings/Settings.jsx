@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import s from './Settings.module.css';
@@ -388,7 +389,7 @@ export default function Settings() {
 
       {/* Main content */}
       <div className={s.content}>
-        <div className={s.pageHeader}>
+        <SectionToolbar>
           <div className={s.pageTitle}>
             {NAV_SECTIONS.find(x => x.id === activeSection)?.label}
           </div>
@@ -409,7 +410,7 @@ export default function Settings() {
               {isSaving ? 'Сохранение...' : 'Сохранить'}
             </button>
           </div>
-        </div>
+        </SectionToolbar>
 
         {saveError && (
           <div className={s.errorBanner}>{saveError}</div>

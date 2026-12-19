@@ -257,6 +257,14 @@ describe('durable partner reservation idempotency', () => {
     });
   });
 
+  it('does not auto-charge a priced reservation marked as partner-owned by channel context', async () => {
+    const { service, rows } = make();
+    // New channel context owns the booking even if the DTO omits channelManaged.
+    await expect(create(service(), CHANNEL, { ...DTO, totalPrice: 15000 } as typeof DTO))
+      .resolves.toMatchObject({ id: 'r1' });
+    expect(rows[0].channel_managed).toBe(true);
+  });
+
   it('keeps hotel-created reservations compatible without a channel context', async () => {
     const { service, rows } = make();
     await create(service());

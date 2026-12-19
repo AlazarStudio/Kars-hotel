@@ -1,3 +1,4 @@
+import { channelStatus } from './channel-terms';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PartnerWebhookService } from '../connectivity/partner-webhook.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -128,6 +129,7 @@ export class RatePlansService {
       tx.ratePlan.findUnique({
         where: { id },
         select: {
+          channelTerms: true,
           forOperator: true,
           parentRatePlanId: true,
           isActive: true,
@@ -141,6 +143,7 @@ export class RatePlansService {
       }),
     );
     if (!before) throw new NotFoundException('Тариф не найден');
+    if (before.channelTerms) throw new ConflictException('Условия тарифа согласованы в Авии');
     const scope = await this.partnerScope(dto, before);
     this.assertOperatorPlanStandsAlone(
       scope.partnerId != null,
@@ -190,6 +193,8 @@ export class RatePlansService {
   async remove(id: string) {
     // Prisma cascades Rate rows; child rate plans get parentRatePlanId set to null (SetNull).
     try {
+      const managed = await this.prisma.forTenant(tx => tx.ratePlan.findUnique({ where: { id }, select: { channelTerms: true } }));
+      if (managed?.channelTerms) throw new ConflictException('Условия тарифа согласованы в Авии');
       const meta = await this.webhooks.planMeta(id);
       await this.prisma.forTenant((tx) => tx.ratePlan.delete({ where: { id } }));
       await this.dropPriceCache();
@@ -277,6 +282,7 @@ export class RatePlansService {
           guestKind: plan.guestKind,
         },
         vatRate: plan.vatRate != null ? Number(plan.vatRate) : null,
+        ...(plan.channelTerms && { priceSource: 'CONTRACT' }),
         status: plan.operatorStatus,
         fingerprint: plan.fingerprint,
         reviewedAt: plan.reviewedAt,
@@ -546,7 +552,7 @@ export class RatePlansService {
       validFrom: r.validFrom,
       validTo: r.validTo,
       vatRate: r.vatRate == null ? null : Number(r.vatRate),
-      rows: r.rows,
+      rows: r.rows, accountCode: r.accountCode, fill: r.fill,
     }));
   }
 
@@ -653,7 +659,9 @@ export class RatePlansService {
       return {
         ...p,
         fingerprint,
-        operatorStatus: operatorTariffStatus(plan, docs, fingerprint),
+        operatorStatus: 'channelTerms' in p && p.channelTerms
+          ? channelStatus(p.channelTerms, docs, plan.partnerId)
+          : operatorTariffStatus(plan, docs, fingerprint),
       };
     });
   }

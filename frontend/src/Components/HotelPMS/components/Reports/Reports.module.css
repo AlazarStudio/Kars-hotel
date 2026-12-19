@@ -1,6 +1,6 @@
 .root {
   padding: 24px 28px;
-  background: #F5F7FA;
+  background: var(--pms-canvas, #F5F7FA);
   height: 100%;
   overflow-y: auto;
 }
@@ -14,7 +14,7 @@
   gap: 12px;
 }
 
-.pageTitle { font-size: 22px; font-weight: 700; color: #1B2A47; }
+.pageTitle { font-size: 22px; font-weight: 700; color: var(--pms-ink, #1B2A47); }
 
 .dateRange {
   display: flex;
@@ -28,13 +28,13 @@
   border: 1px solid #D8E2F0;
   border-radius: 7px;
   font-size: 13px;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
   outline: none;
   background: #fff;
 }
-.dateInput:focus { border-color: #1E88E5; }
+.dateInput:focus { border-color: var(--pms-accent, #1E88E5); }
 
-.dateSep { color: #8896AB; font-size: 14px; }
+.dateSep { color: var(--pms-muted, #8896AB); font-size: 14px; }
 
 .kpiRow {
   display: grid;
@@ -50,8 +50,8 @@
   padding: 18px 20px;
 }
 
-.kpiValue { font-size: 24px; font-weight: 800; color: #1B2A47; }
-.kpiLabel { font-size: 12px; color: #8896AB; font-weight: 500; margin-top: 4px; }
+.kpiValue { font-size: 24px; font-weight: 800; color: var(--pms-ink, #1B2A47); }
+.kpiLabel { font-size: 12px; color: var(--pms-muted, #8896AB); font-weight: 500; margin-top: 4px; }
 
 .tabs {
   display: flex;
@@ -71,14 +71,14 @@
   transition: all 0.15s;
 }
 .tab:hover { background: #E8EDF3; }
-.tabActive { background: #1E88E5; color: #fff; }
+.tabActive { background: var(--pms-accent, #1E88E5); color: #fff; }
 
 .section { background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.07); overflow: hidden; }
 
 .sectionTitle {
   font-size: 14px;
   font-weight: 700;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
   padding: 16px 20px 12px;
   border-bottom: 1px solid #E8EDF3;
 }
@@ -88,12 +88,12 @@
 .tableHead {
   display: grid;
   grid-template-columns: 2fr 2fr 1fr 1fr 1fr 1fr;
-  background: #F5F7FA;
+  background: var(--pms-canvas, #F5F7FA);
   border-bottom: 1px solid #E8EDF3;
   padding: 10px 20px;
 }
 
-.th { font-size: 11px; font-weight: 700; color: #8896AB; text-transform: uppercase; letter-spacing: 0.5px; }
+.th { font-size: 11px; font-weight: 700; color: var(--pms-muted, #8896AB); text-transform: uppercase; letter-spacing: 0.5px; }
 
 .tableRow {
   display: grid;
@@ -106,7 +106,7 @@
 .tableRow:last-child { border-bottom: none; }
 .tableRow:hover { background: #F8FAFF; }
 
-.td { font-size: 13px; color: #1B2A47; }
+.td { font-size: 13px; color: var(--pms-ink, #1B2A47); }
 
 .barWrap {
   display: flex;

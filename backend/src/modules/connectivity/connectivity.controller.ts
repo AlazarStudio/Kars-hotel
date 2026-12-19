@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -14,6 +15,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ConnectExtranetDto } from './dto/connect-extranet.dto';
 import { ConnectOwnerInviteDto } from './dto/connect-owner-invite.dto';
 import { ApiHeader, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
@@ -136,6 +138,37 @@ export class ConnectivityController {
       includeHidden: on(includeHidden),
       includeInactive: on(includeInactive),
     });
+  }
+
+  @Post('onboarding/:id')
+  @RequireScopes(PARTNER_SCOPES.HotelsWrite)
+  registerOnboarding(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ConnectRegisterHotelDto, @Req() req: PartnerRequest) {
+    return this.connectivity.registerOnboarding(id, dto, req.partner!.partnerId);
+  }
+
+  @Get('onboarding/:id')
+  @RequireScopes(PARTNER_SCOPES.HotelsRead)
+  onboardingForApplication(@Param('id', ParseUUIDPipe) id: string, @Req() req: PartnerRequest) {
+    return this.connectivity.onboardingStatus(req.partner!.partnerId, id);
+  }
+
+  @Get('onboarding')
+  @RequireScopes(PARTNER_SCOPES.HotelsRead)
+  onboardingStatus(@Req() req: PartnerRequest) {
+    return this.connectivity.onboardingStatus(req.partner!.partnerId);
+  }
+
+  @Post('onboarding/:id/state')
+  @RequireScopes(PARTNER_SCOPES.HotelsWrite)
+  setOnboardingState(@Param('id', ParseUUIDPipe) id: string, @Body() body: { hotelId: string; state: string; terms?: unknown }, @Req() req: PartnerRequest) {
+    return this.connectivity.setOnboardingState(id, req.partner!.partnerId, body.hotelId, body.state, body.terms);
+  }
+
+  @Post('extranet/travelline')
+  @RequireScopes(PARTNER_SCOPES.HotelsWrite)
+  @ApiOperation({ summary: 'Register an isolated TravelLine extranet card without granting access' })
+  registerExtranet(@Body() dto: ConnectExtranetDto, @Req() req: PartnerRequest) {
+    return this.connectivity.registerExtranet(dto, req.partner!.partnerId);
   }
 
   @Post('hotels')

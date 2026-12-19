@@ -29,6 +29,7 @@ export interface AuthTokens {
 }
 
 export interface AuthenticatedUser {
+  hotelSetup?: boolean;
   id: string;
   tenantId: string;
   email: string;
@@ -182,7 +183,7 @@ export class AuthService implements OnModuleInit {
     const user = await this.prisma.admin.user.findUnique({
       where: { email: dto.email.toLowerCase() },
       include: {
-        tenant: { select: { id: true, isActive: true } },
+        tenant: { select: { id: true, isActive: true, onboardingState: true, provisional: true, extranetKey: true } },
         role: {
           include: {
             rolePermissions: { include: { permission: true } },
@@ -236,6 +237,8 @@ export class AuthService implements OnModuleInit {
       user: {
         id: user.id,
         tenantId: user.tenant.id,
+        ...(user.role.code === 'OWNER' && !user.isDispatcher && user.tenant.onboardingState === 'WAITING'
+          && !user.tenant.provisional && !user.tenant.extranetKey && { hotelSetup: true }),
         email: user.email,
         fullName: user.fullName,
         roleCode: user.role.code,
@@ -362,6 +365,7 @@ export class AuthService implements OnModuleInit {
     const user = await this.prisma.admin.user.findFirst({
       where: { id: userId, tenantId, isActive: true },
       include: {
+        tenant: { select: { onboardingState: true, provisional: true, extranetKey: true } },
         role: { include: { rolePermissions: { include: { permission: true } } } },
       },
     });
@@ -414,6 +418,8 @@ export class AuthService implements OnModuleInit {
     return {
       id: user.id,
       tenantId,
+      ...(user.role.code === 'OWNER' && !impersonatedBy && !isDispatcher && user.tenant?.onboardingState === 'WAITING'
+        && !user.tenant.provisional && !user.tenant.extranetKey && { hotelSetup: true }),
       email: displayEmail,
       fullName: displayName,
       roleCode: user.role.code,

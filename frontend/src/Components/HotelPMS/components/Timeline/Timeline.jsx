@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import {
   addDays, subDays, startOfMonth, getDate, getMonth, getYear, setMonth, setYear,
@@ -423,7 +424,7 @@ function Timeline({ multiPlaceEnabled = true }) {
           status:     data.status,
           source:     data.source  || 'DIRECT',
           notes:      data.notes   || undefined,
-          totalPrice: data.totalPrice || undefined,
+          totalPrice: data.totalPrice,
         });
       } else {
         await createReservation({
@@ -437,7 +438,7 @@ function Timeline({ multiPlaceEnabled = true }) {
           status:     data.status  || 'CONFIRMED',
           source:     data.source  || 'DIRECT',
           notes:      data.notes   || undefined,
-          totalPrice: data.totalPrice || undefined,
+          totalPrice: data.totalPrice,
           ratePlanId: data.ratePlanId || undefined,
         });
       }
@@ -554,10 +555,9 @@ function Timeline({ multiPlaceEnabled = true }) {
         </div>
       )}
 
-      {/* Controls */}
-      <div className={classes.controls}>
+      <SectionToolbar>
         <div className={classes.monthNav}>
-          <button className={classes.navBtn} onClick={prevPeriod}>
+          <button className={classes.navBtn} aria-label="Предыдущий период" onClick={prevPeriod}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="15 18 9 12 15 6" />
             </svg>
@@ -591,7 +591,7 @@ function Timeline({ multiPlaceEnabled = true }) {
               />
             )}
           </div>
-          <button className={classes.navBtn} onClick={nextPeriod}>
+          <button className={classes.navBtn} aria-label="Следующий период" onClick={nextPeriod}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="9 18 15 12 9 6" />
             </svg>
@@ -607,6 +607,15 @@ function Timeline({ multiPlaceEnabled = true }) {
             >{n} дн</button>
           ))}
         </div>
+        <button type="button" className={classes.headerCreate} onClick={() => {
+          setFormError(null);
+          setFormData({ adults: 1, children: 0, status: 'confirmed', source: 'direct' });
+          setShowForm(true);
+        }}>+ Бронирование</button>
+      </SectionToolbar>
+
+      {/* Controls */}
+      <div className={classes.controls}>
         <input
           className={classes.searchInput}
           placeholder="Поиск: гость, номер или адрес..."

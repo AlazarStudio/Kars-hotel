@@ -1,0 +1,30 @@
+.root { display: flex; flex-direction: column; gap: 18px; color: #1b2a47; font-size: 13px; }
+.note { color: #64748b; font-size: 12px; line-height: 1.5; margin: 0; }
+.summary { padding: 14px; background: #f5f8fc; border: 1px solid #e0e7f0; border-radius: 9px; display: grid; gap: 9px; }
+.summary > div { display: flex; justify-content: space-between; gap: 12px; }
+.balance { border-top: 1px solid #dce4ef; padding-top: 10px; color: #15803d; }
+.balance[data-debt="true"] { color: #b91c1c; }
+.section h3 { font-size: 14px; margin: 0 0 12px; }
+.quickPay { width: 100%; margin-bottom: 14px; background: #15803d; color: white; border: 0; border-radius: 7px; padding: 10px 12px; font-weight: 600; cursor: pointer; }
+.form fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; }
+.form input, .form select { width: 100%; box-sizing: border-box; border: 1px solid #dce4ef; border-radius: 7px; padding: 9px; background: #fff; color: #1b2a47; font: inherit; }
+.form input:focus-visible, .form select:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.primary { background: var(--pms-accent, #2563eb); color: white; border: 0; border-radius: 7px; padding: 10px 12px; font-weight: 600; cursor: pointer; }
+.root button:disabled, .form fieldset:disabled { opacity: .6; cursor: wait; }
+.link { border: 0; padding: 0; background: none; color: var(--pms-accent, #2563eb); cursor: pointer; font: inherit; text-align: left; }
+.row { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #edf1f6; }
+.row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.row strong { font-size: 12px; font-weight: 600; }
+.row small { display: block; color: #64748b; font-size: 11px; margin-top: 4px; line-height: 1.5; }
+.row > strong, .amount { flex-shrink: 0; }
+.amount { display: flex; align-items: end; flex-direction: column; gap: 5px; }
+.details { border: 1px solid #e0e7f0; border-radius: 8px; padding: 11px; }
+.details summary { cursor: pointer; color: #334155; font-weight: 600; }
+.details[open] summary { margin-bottom: 12px; }
+.section > .details { margin-top: 12px; }
+.confirm { padding: 10px; margin-top: 10px; background: #fff7ed; border-radius: 7px; }
+.confirm p { margin: 0 0 10px; line-height: 1.5; }
+.error { font-size: 12px; color: #b91c1c; line-height: 1.5; }
+@media (max-width: 420px) { .grid { grid-template-columns: 1fr; } }

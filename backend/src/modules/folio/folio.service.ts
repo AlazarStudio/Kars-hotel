@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { TenantContext } from '../../common/context/tenant-context';
@@ -25,86 +25,100 @@ export class FolioService {
           payments: { orderBy: { receivedAt: 'asc' } },
         },
       });
-      return this.withBalance(full);
+      const history = await tx.auditLog.findMany({
+        where: { entity: 'folio', entityId: reservationId },
+        orderBy: { createdAt: 'desc' }, take: 100,
+        select: { id: true, action: true, diff: true, createdAt: true, userId: true, user: { select: { fullName: true } } },
+      });
+      return { ...this.withBalance(full), history };
     });
   }
 
   async addCharge(reservationId: string, dto: AddChargeDto, userId: string) {
     const tenantId = TenantContext.getTenantIdOrThrow();
-    const total = Number(dto.quantity) * Number(dto.unitPrice);
-    const charge = await this.prisma.forTenant(async (tx) => {
+    // Decimal multiplication rounds once, avoiding binary floating-point ties.
+    const total = new Prisma.Decimal(dto.quantity).mul(dto.unitPrice).toDecimalPlaces(2).toNumber();
+    if (total > 9999999999.99) throw new BadRequestException('Сумма начисления слишком велика');
+    return this.prisma.forTenant(async (tx) => {
+      await this.lockReservation(tx, reservationId);
       const folio = await this.folioOf(tx, reservationId);
-      return tx.folioCharge.create({
-        data: {
-          tenantId,
-          folioId: folio.id,
-          type: dto.type as any,
-          description: dto.description,
-          quantity: dto.quantity,
-          unitPrice: dto.unitPrice,
-          total,
-          addedBy: userId,
-        },
+      if (folio.automaticRoomCharges && dto.type === 'ROOM') {
+        throw new ConflictException('Проживание начисляется автоматически. Измените стоимость в брони.');
+      }
+      const charge = await tx.folioCharge.create({ data: {
+        tenantId, folioId: folio.id, type: dto.type as any,
+        description: dto.description, quantity: dto.quantity, unitPrice: dto.unitPrice,
+        total, addedBy: userId,
+      } });
+      await this.audit(tx, reservationId, userId, 'charge.add', {}, {
+        chargeId: charge.id, type: dto.type, description: dto.description, total,
       });
+      return charge;
     });
-    await this.prisma.writeAuditLog({
-      tenantId,
-      userId,
-      entity: 'folio',
-      entityId: reservationId,
-      action: 'charge.add',
-      diff: { before: {}, after: { chargeId: charge.id, type: dto.type, total } },
-    });
-    return charge;
   }
 
   async addPayment(reservationId: string, dto: AddPaymentDto, userId: string) {
     const tenantId = TenantContext.getTenantIdOrThrow();
-    const payment = await this.prisma.forTenant(async (tx) => {
+    return this.prisma.forTenant(async (tx) => {
+      // Same lock as reservation updates/checkout; serializes simultaneous refunds.
+      await this.lockReservation(tx, reservationId);
       const folio = await this.folioOf(tx, reservationId);
-      return tx.payment.create({
-        data: {
-          tenantId,
-          folioId: folio.id,
-          type: (dto.type ?? 'PAYMENT') as any,
-          method: dto.method as any,
-          amount: dto.amount,
-          note: dto.note ?? null,
-          receivedBy: userId,
-        },
+      const type = dto.type ?? 'PAYMENT';
+      if (dto.requestId) {
+        const previous = await tx.payment.findFirst({ where: { folioId: folio.id, requestId: dto.requestId } });
+        if (previous) {
+          if (previous.type !== type || previous.method !== dto.method ||
+              Number(previous.amount) !== dto.amount || (previous.note ?? null) !== (dto.note ?? null)) {
+            throw new ConflictException('Эта операция уже зарегистрирована с другими данными');
+          }
+          return previous;
+        }
+      }
+      if (type === 'REFUND') {
+        const payments = await tx.payment.findMany({ where: { folioId: folio.id } });
+        const available = payments.reduce((sum, p) => sum + (p.type === 'REFUND' ? -1 : 1) * Math.round(Number(p.amount) * 100), 0);
+        if (Math.round(dto.amount * 100) > available) {
+          throw new ConflictException(`Можно вернуть не более ${Math.max(0, available / 100).toFixed(2)} ₽`);
+        }
+      }
+      const payment = await tx.payment.create({ data: {
+        tenantId, folioId: folio.id, type: type as any, method: dto.method as any,
+        amount: dto.amount, note: dto.note ?? null, receivedBy: userId,
+        requestId: dto.requestId ?? null,
+      } });
+      await this.audit(tx, reservationId, userId, 'payment.add', {}, {
+        paymentId: payment.id, type, method: dto.method, amount: dto.amount,
       });
+      return payment;
     });
-    await this.prisma.writeAuditLog({
-      tenantId,
-      userId,
-      entity: 'folio',
-      entityId: reservationId,
-      action: 'payment.add',
-      diff: { before: {}, after: { paymentId: payment.id, type: payment.type, method: dto.method, amount: dto.amount } },
-    });
-    return payment;
   }
 
-  /** Строка — только из счёта ЭТОЙ брони (а не любая строка гостиницы по id). */
   async deleteCharge(reservationId: string, chargeId: string, userId?: string) {
-    const tenantId = TenantContext.getTenantIdOrThrow();
-    const charge = await this.prisma.forTenant(async (tx) => {
-      const found = await tx.folioCharge.findFirst({
-        where: { id: chargeId, folio: { reservationId } },
-      });
+    return this.prisma.forTenant(async (tx) => {
+      await this.lockReservation(tx, reservationId);
+      const found = await tx.folioCharge.findFirst({ where: { id: chargeId, folio: { reservationId } } });
       if (!found) throw new NotFoundException('Charge not found');
+      if (found.serviceDate) throw new ConflictException('Автоматическое начисление меняется через бронь');
       await tx.folioCharge.delete({ where: { id: chargeId } });
-      return found;
+      await this.audit(tx, reservationId, userId, 'charge.delete', {
+        chargeId, type: found.type, description: found.description, total: Number(found.total),
+      }, {});
+      return { deleted: true };
     });
-    await this.prisma.writeAuditLog({
-      tenantId,
-      userId,
-      entity: 'folio',
-      entityId: reservationId,
-      action: 'charge.delete',
-      diff: { before: { chargeId, type: charge.type, total: Number(charge.total) }, after: {} },
-    });
-    return { deleted: true };
+  }
+
+  private async lockReservation(tx: Prisma.TransactionClient, reservationId: string) {
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM reservation WHERE id = ${reservationId}::uuid FOR UPDATE`;
+    if (!rows.length) throw new NotFoundException('Reservation not found');
+  }
+
+  private async audit(tx: Prisma.TransactionClient, reservationId: string, userId: string | undefined,
+    action: string, before: Record<string, string | number>, after: Record<string, string | number>) {
+    const context = TenantContext.get();
+    await tx.auditLog.create({ data: {
+      tenantId: TenantContext.getTenantIdOrThrow(), userId, entity: 'folio', entityId: reservationId,
+      action, diff: { before, after }, ip: context?.ip ?? null, userAgent: context?.userAgent ?? null,
+    } });
   }
 
   /** Called on check-out. Throws 409 if balance > 0. Чужой счёт сюда не виден.
@@ -121,13 +135,9 @@ export class FolioService {
     const folio = await (tx ? read(tx) : this.prisma.forTenant(read));
     if (!folio) return; // No folio = nothing charged = balance is 0
 
-    const totalCharged = folio.charges.reduce((s, c) => s + Number(c.total), 0);
-    const totalPaid = folio.payments.reduce((s, p) => {
-      return p.type === 'REFUND' ? s - Number(p.amount) : s + Number(p.amount);
-    }, 0);
-    const balance = totalCharged - totalPaid;
-
-    if (balance > 0.01) {
+    const { balance } = this.withBalance(folio);
+    // Keep the existing checkout tolerance for legacy and partner folios.
+    if (balance > (folio.automaticRoomCharges ? 0 : 0.01)) {
       throw new ConflictException(
         `Cannot check out: outstanding balance of ${balance.toFixed(2)} must be settled first`,
       );
@@ -147,11 +157,13 @@ export class FolioService {
   }
 
   private withBalance(folio: any) {
-    const totalCharged = folio.charges.reduce((s: number, c: any) => s + Number(c.total), 0);
-    const totalPaid = folio.payments.reduce((s: number, p: any) => {
-      return p.type === 'REFUND' ? s - Number(p.amount) : s + Number(p.amount);
-    }, 0);
-    const balance = totalCharged - totalPaid;
-    return { ...folio, totalCharged, totalPaid, balance };
+    // Суммируем в копейках: 0.10 + 0.20 не должно давать ложный остаток.
+    const cents = (v: unknown) => Math.round(Number(v) * 100);
+    const charged = folio.charges.reduce((sum: number, c: any) => sum + cents(c.total), 0);
+    const received = folio.payments.reduce((sum: number, p: any) => sum + (p.type === 'REFUND' ? 0 : cents(p.amount)), 0);
+    const refunded = folio.payments.reduce((sum: number, p: any) => sum + (p.type === 'REFUND' ? cents(p.amount) : 0), 0);
+    return { ...folio, totalCharged: charged / 100, totalReceived: received / 100,
+      totalRefunded: refunded / 100, totalPaid: (received - refunded) / 100,
+      balance: (charged - received + refunded) / 100 };
   }
 }

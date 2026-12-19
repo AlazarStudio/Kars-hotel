@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import React, { useState, useMemo } from 'react';
 import { parseISO, format, differenceInDays, eachDayOfInterval } from 'date-fns';
 import { ru } from 'date-fns/locale';
@@ -161,14 +162,15 @@ function Reports() {
   // ─────────────────────────────────────────────────────────────────────────────
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <div className={classes.pageTitle}>Отчёты</div>
+      <SectionToolbar>
+
         <div className={classes.dateRange}>
-          <DateInput className={classes.dateInput} value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+          <DateInput aria-label="Начало периода отчёта" className={classes.dateInput} value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
           <span className={classes.dateSep}>—</span>
-          <DateInput className={classes.dateInput} value={dateTo}   onChange={e => setDateTo(e.target.value)} />
+          <DateInput aria-label="Конец периода отчёта" className={classes.dateInput} value={dateTo}   onChange={e => setDateTo(e.target.value)} />
         </div>
-      </div>
+        {['occupancy', 'bookings'].includes(tab) && <button onClick={tab === 'occupancy' ? handleExportOccupancy : handleExportBookings} style={exportBtnStyle}>Экспорт CSV</button>}
+      </SectionToolbar>
 
       {error && (
         <div style={{ padding: '10px 16px', background: '#FEF2F2', color: '#DC2626', borderRadius: 8, marginBottom: 16, fontSize: 13 }}>
@@ -217,7 +219,7 @@ function Reports() {
         <div className={classes.section}>
           <div className={classes.sectionTitle} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>Загрузка и выручка по категориям</span>
-            <button onClick={handleExportOccupancy} style={exportBtnStyle}>Экспорт CSV</button>
+
           </div>
           <div className={classes.table}>
             <div className={classes.tableHead} style={{ gridTemplateColumns: '2fr 2fr 1fr 1fr' }}>
@@ -286,7 +288,7 @@ function Reports() {
         <div className={classes.section}>
           <div className={classes.sectionTitle} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>Бронирования за период ({rangeBookings.length})</span>
-            <button onClick={handleExportBookings} style={exportBtnStyle}>Экспорт CSV</button>
+
           </div>
           <div className={classes.table}>
             <div className={classes.tableHead}>

@@ -1,45 +1,13 @@
 .sidebar {
   width: 220px;
   flex-shrink: 0;
-  background: #1B2A47;
+  background: var(--pms-sidebar, #171717);
   display: flex;
   flex-direction: column;
   height: 100vh;
   position: sticky;
   top: 0;
   overflow: hidden;
-}
-
-.logo {
-  padding: 20px 20px 16px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
-  flex-shrink: 0;
-}
-
-.logoTitle {
-  font-size: 16px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 0.3px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.logoSubtitle {
-  font-size: 11px;
-  color: #6B7FA3;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.logoStars {
-  margin-top: 4px;
-  color: #F59E0B;
-  font-size: 11px;
-  letter-spacing: 1px;
 }
 
 .nav {
@@ -97,132 +65,57 @@
   flex: 1;
 }
 
-.divider {
-  height: 1px;
-  background: rgba(255,255,255,0.07);
-  margin: 8px 16px;
+/* Keyboard-accessible navigation. */
+button.navItem { width: 100%; border: 0; font-family: inherit; text-align: left; background: transparent; }
+button.navItem.active { background: rgba(30,136,229,.18); }
+button.navItem:hover { background: rgba(255,255,255,.06); }
+button.navItem:focus-visible { outline: 2px solid #a8c5ff; outline-offset: -3px; }
+.efferd.sidebar { background: var(--pms-sidebar, #171717); width: 240px; height: calc(100vh - 16px); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 18px 22px 21px; color: #ededed; font-size: 16px; font-weight: 600; letter-spacing: -.4px; }
+.brandPms { display: inline-block; margin-left: 7px; padding: 2px 4px; border: 1px solid #393939; color: #868686; font-size: 8px; border-radius: 4px; letter-spacing: .5px; vertical-align: middle; }
+.hotelSwitch { margin: 0 15px 13px; display: flex; align-items: center; gap: 8px; text-align: left; background: #202020; border: 1px solid #333; border-radius: 8px; color: #e6e6e6; padding: 10px; }
+.hotelIcon { display: grid; place-items: center; background: #383838; width: 30px; height: 30px; border-radius: 6px; font-size: 11px; flex-shrink: 0; }
+.hotelSwitch > span:nth-child(2) { min-width: 0; flex: 1; }
+.hotelSwitch strong { display: block; font-weight: 500; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 135px; }
+.hotelSwitch small { display: block; font-size: 10px; color: #aaa; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hotelChevron { color: #777; }
+.efferd .nav { padding: 0 13px 12px; }
+.efferd .navItem { color: #b3b3b3; padding: 8px 10px; border-radius: 6px; gap: 10px; font-size: 13px; margin-bottom: 3px; }
+.efferd .navItem:hover { background: #252525; color: #f5f5f5; }
+.efferd .navItem.active { background: var(--pms-accent, #4785f7); color: #f5f5f5; }
+.efferd .navItem.active::before { display: none; }
+.efferd .navIcon svg { width: 16px; height: 16px; stroke-width: 1.6; }
+.groupLabel { color: #777; padding: 19px 10px 9px; font-size: 10px; }
+@media (max-height:800px) { .efferd .brand { padding-top: 12px; padding-bottom: 15px; } .efferd .hotelSwitch { padding: 8px; margin-bottom: 10px; } .efferd .groupLabel { padding-top: 13px; } }
+@media (max-width:1000px) { .efferd.sidebar { width: 210px; } .hotelSwitch strong { max-width: 112px; } }
+@media (max-height:800px) {
+  .efferd .brand { padding: 10px 22px 12px; }
+  .efferd .hotelSwitch { padding: 6px 8px; margin-bottom: 8px; }
+  .efferd .navItem { padding: 6px 10px; margin-bottom: 2px; }
+  .efferd .groupLabel { padding-top: 9px; padding-bottom: 6px; }
 }
 
-.footer {
-  padding: 12px 20px;
-  border-top: 1px solid rgba(255,255,255,0.08);
-  flex-shrink: 0;
+/* Expanded width → icon rail. Keep the navigation mounted during the transition. */
+.efferd.sidebar { transition: width 220ms cubic-bezier(.2,.7,.2,1); }
+.efferd .brand { white-space: nowrap; transition: padding 220ms ease, gap 220ms ease; }
+.efferd .brand > svg { flex-shrink: 0; }
+.efferd .brand > span { max-width: 175px; opacity: 1; overflow: hidden; transition: max-width 180ms ease, opacity 150ms ease; }
+.efferd .hotelSwitch { max-height: 70px; min-height: 0; overflow: hidden; transition: max-height 220ms ease, padding 220ms ease, margin 220ms ease, opacity 150ms ease; }
+.efferd .navLabel { white-space: nowrap; opacity: 1; transition: opacity 150ms ease, transform 180ms ease; }
+.efferd .groupLabel { max-height: 48px; overflow: hidden; white-space: nowrap; transition: max-height 220ms ease, padding 220ms ease, opacity 150ms ease; }
+.efferd.sidebar.collapsed { width: 64px; }
+.collapsed .brand { padding-left: 20px; padding-right: 20px; gap: 0; }
+.collapsed .brand > span { max-width: 0; opacity: 0; }
+.collapsed .hotelSwitch { max-height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; border-width: 0; opacity: 0; visibility: hidden; }
+.collapsed .nav { padding-left: 10px; padding-right: 10px; }
+.collapsed .navItem { width: 36px; height: 36px; justify-content: center; padding: 8px; gap: 0; margin: 0 auto 4px; }
+.collapsed .navLabel { position: absolute; width: 0; opacity: 0; transform: translateX(-4px); overflow: hidden; visibility: hidden; }
+.collapsed .groupLabel { max-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0; }
+@media (max-width:650px) {
+  .efferd.sidebar { position: absolute; z-index: 40; left: 0; top: 4px; height: calc(100vh - 8px); width: 240px; max-width: calc(100vw - 50px); box-shadow: 12px 0 25px #00000018; }
+  .efferd.sidebar.collapsed { width: 64px; box-shadow: none; }
 }
-
-.backLink {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #6B7FA3;
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: none;
-  transition: color 0.15s;
-}
-
-.backLink:hover {
-  color: #C8D4E8;
-}
-
-.user {
-  margin-bottom: 10px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.userName {
-  font-size: 13px;
-  color: #C8D4E8;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.userRole {
-  font-size: 11px;
-  color: #6B7FA3;
-  margin-top: 2px;
-}
-
-.logoutBtn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #C8D4E8;
-  font-size: 12px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-  font-family: inherit;
-  width: 100%;
-}
-
-.logoutBtn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #fff;
-}
-
-.version {
-  font-size: 11px;
-  color: #4A5568;
-  margin-top: 8px;
-}
-
-/* Телефон. Шапка с кнопкой меню; меню — выезжающая панель поверх экрана. */
-.mobileBar { display: none; }
-
-@media (max-width: 768px) {
-  .mobileBar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 52px;
-    padding: 0 12px;
-    flex-shrink: 0;
-    background: #1B2A47;
-    color: #fff;
-  }
-  .burger {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    margin-left: -6px;
-    border: none;
-    background: none;
-    color: inherit;
-  }
-  .mobileTitle {
-    min-width: 0;
-    font-size: 15px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 900;
-    background: rgba(15, 23, 42, 0.45);
-  }
-  .sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 901;
-    width: 270px;
-    max-width: 85vw;
-    height: 100dvh;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
-  }
-  .sidebarOpen { transform: none; }
-  .navItem { padding: 13px 20px; }
+@media (prefers-reduced-motion:reduce) {
+  .efferd.sidebar, .efferd .brand, .efferd .brand > span, .efferd .hotelSwitch,
+  .efferd .navLabel, .efferd .groupLabel { transition: none; }
 }

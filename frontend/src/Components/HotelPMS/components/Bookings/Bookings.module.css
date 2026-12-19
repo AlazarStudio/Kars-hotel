@@ -1,6 +1,6 @@
 .root {
   padding: 24px 28px;
-  background: #F5F7FA;
+  background: var(--pms-canvas, #F5F7FA);
   height: 100%;
   overflow-y: auto;
   display: flex;
@@ -18,7 +18,7 @@
 .pageTitle {
   font-size: 22px;
   font-weight: 700;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
 }
 
 .headerRight {
@@ -28,12 +28,12 @@
 }
 
 .searchInput {
-  border: 1px solid #E0E7F0;
+  border: 1px solid var(--pms-line, #E0E7F0);
   border-radius: 8px;
   padding: 8px 14px;
   font-size: 13px;
   outline: none;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
   width: 220px;
   transition: border-color 0.15s;
 }
@@ -42,7 +42,7 @@
 
 .btnAdd {
   padding: 8px 18px;
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -67,17 +67,17 @@
 .filterChip {
   padding: 5px 14px;
   border-radius: 20px;
-  border: 1.5px solid #E0E7F0;
+  border: 1.5px solid var(--pms-line, #E0E7F0);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  color: #8896AB;
+  color: var(--pms-muted, #8896AB);
   background: #fff;
   transition: all 0.15s;
 }
 
-.filterChip:hover { border-color: #90CAF9; color: #1E88E5; }
-.filterChip.active { background: #1E88E5; color: #fff; border-color: #1E88E5; }
+.filterChip:hover { border-color: #90CAF9; color: var(--pms-accent, #1E88E5); }
+.filterChip.active { background: var(--pms-accent, #1E88E5); color: #fff; border-color: var(--pms-accent, #1E88E5); }
 
 .table {
   background: #fff;
@@ -105,7 +105,7 @@
 .th {
   font-size: 11px;
   font-weight: 700;
-  color: #8896AB;
+  color: var(--pms-muted, #8896AB);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -129,13 +129,13 @@
 
 .guestName {
   font-weight: 600;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.guestPhone { font-size: 11px; color: #8896AB; margin-top: 1px; }
+.guestPhone { font-size: 11px; color: var(--pms-muted, #8896AB); margin-top: 1px; }
 
 /* Номер апартаментов — адрес (до 100 символов): плашка по ширине текста,
    не больше двух строк, полный текст — в подсказке (23.10.2026; раньше
@@ -149,8 +149,8 @@
   max-width: 100%;
   width: fit-content;
   padding: 2px 8px;
-  background: #EBF5FF;
-  color: #1E88E5;
+  background: var(--pms-accent-soft, #EBF5FF);
+  color: var(--pms-accent, #1E88E5);
   border-radius: 5px;
   font-size: 12px;
   line-height: 1.35;
@@ -169,12 +169,12 @@
 
 .price {
   font-weight: 700;
-  color: #1B2A47;
+  color: var(--pms-ink, #1B2A47);
 }
 
 .actionBtn {
   padding: 5px 12px;
-  border: 1px solid #E0E7F0;
+  border: 1px solid var(--pms-line, #E0E7F0);
   border-radius: 6px;
   background: #fff;
   font-size: 12px;
@@ -187,7 +187,7 @@
 .empty {
   padding: 60px 20px;
   text-align: center;
-  color: #8896AB;
+  color: var(--pms-muted, #8896AB);
   font-size: 14px;
 }
 

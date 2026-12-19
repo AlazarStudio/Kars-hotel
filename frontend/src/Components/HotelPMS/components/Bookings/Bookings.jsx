@@ -1,5 +1,7 @@
 import UpgradeWish from './UpgradeWish';
-import React, { useState, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import SectionToolbar from '../SectionToolbar';
+import { useEffect, useState, useMemo } from 'react';
 import { parseISO, format, differenceInDays, subDays, addDays } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { useQuery } from '@tanstack/react-query';
@@ -136,6 +138,16 @@ function Bookings() {
 
   const openEdit = (booking) => { setSavingError(null); setFormData({ ...booking }); setShowForm(true); };
   const openNew  = () => { setSavingError(null); setFormData({ adults: 1, children: 0, status: 'confirmed', source: 'direct' }); setShowForm(true); };
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!location.state?.createBooking) return;
+    setSavingError(null);
+    setFormData({ adults: 1, children: 0, status: 'confirmed', source: 'direct' });
+    setShowForm(true);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate]);
+
 
   const handleSave = async (data) => {
     setSavingError(null);
@@ -154,7 +166,7 @@ function Bookings() {
           status:     data.status,
           source:     data.source || 'DIRECT',
           notes:      data.notes || undefined,
-          totalPrice: data.totalPrice || undefined,
+          totalPrice: data.totalPrice,
         });
       } else {
         await createReservation({
@@ -168,7 +180,7 @@ function Bookings() {
           status:     data.status || 'CONFIRMED',
           source:     data.source || 'DIRECT',
           notes:      data.notes  || undefined,
-          totalPrice: data.totalPrice || undefined,
+          totalPrice: data.totalPrice,
         });
       }
       await reload();
@@ -216,7 +228,7 @@ function Bookings() {
                 </span>
               </div>
               <div className={`${classes.td} ${classes.price}`}>
-                {b.totalPrice ? `${b.totalPrice.toLocaleString('ru-RU')} ₽` : '—'}
+                {b.totalPrice != null ? `${b.totalPrice.toLocaleString('ru-RU')} ₽` : '—'}
               </div>
               <div className={classes.td}>
                 <button className={classes.actionBtn} onClick={e => { e.stopPropagation(); openEdit(b); }}>
@@ -232,8 +244,8 @@ function Bookings() {
 
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <div className={classes.pageTitle}>Бронирования</div>
+      <SectionToolbar>
+
         <div className={classes.headerRight}>
           <input
             className={classes.searchInput}
@@ -253,7 +265,7 @@ function Bookings() {
             Новая бронь
           </button>
         </div>
-      </div>
+      </SectionToolbar>
 
       <div className={classes.filterRow} style={{ marginBottom: 12 }}>
         {[

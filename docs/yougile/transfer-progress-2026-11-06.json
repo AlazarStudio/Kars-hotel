@@ -1,0 +1,414 @@
+{
+  "board": "https://ru.yougile.com/team/50ebbd7b45c0/KarsAvia/KarsHotel",
+  "status": "complete",
+  "cards": [
+    {
+      "id": "KH-011",
+      "card": "KAR-487"
+    },
+    {
+      "id": "PLAN-00",
+      "card": "KAR-488"
+    },
+    {
+      "id": "KH-001",
+      "card": "KAR-489"
+    },
+    {
+      "id": "KH-002",
+      "card": "KAR-490"
+    },
+    {
+      "id": "KH-003",
+      "card": "KAR-491"
+    },
+    {
+      "id": "KH-004",
+      "card": "KAR-492"
+    },
+    {
+      "id": "KH-009",
+      "card": "KAR-493"
+    },
+    {
+      "id": "KH-013",
+      "card": "KAR-494"
+    },
+    {
+      "id": "KH-014",
+      "card": "KAR-495"
+    },
+    {
+      "id": "KH-038",
+      "card": "KAR-496"
+    },
+    {
+      "id": "AV-01",
+      "card": "KAR-497"
+    },
+    {
+      "id": "AV-02",
+      "card": "KAR-498"
+    },
+    {
+      "id": "AV-03",
+      "card": "KAR-499"
+    },
+    {
+      "id": "AV-04"
+    },
+    {
+      "id": "AV-05",
+      "card": "KAR-501"
+    },
+    {
+      "id": "CM-01",
+      "card": "KAR-502"
+    },
+    {
+      "id": "DONE-01",
+      "card": "KAR-503"
+    },
+    {
+      "id": "DONE-02",
+      "card": "KAR-504"
+    },
+    {
+      "id": "DONE-03",
+      "card": "KAR-505"
+    },
+    {
+      "id": "DONE-04",
+      "card": "KAR-506"
+    },
+    {
+      "id": "DONE-05",
+      "card": "KAR-507"
+    },
+    {
+      "id": "DONE-06",
+      "card": "KAR-508"
+    },
+    {
+      "id": "DONE-07",
+      "card": "KAR-509"
+    },
+    {
+      "id": "DONE-08",
+      "card": "KAR-510"
+    },
+    {
+      "id": "DONE-09",
+      "card": "KAR-511"
+    },
+    {
+      "id": "DONE-10",
+      "card": "KAR-512"
+    },
+    {
+      "id": "DONE-11",
+      "card": "KAR-513"
+    },
+    {
+      "id": "DONE-12",
+      "card": "KAR-514"
+    },
+    {
+      "id": "DONE-13",
+      "card": "KAR-515"
+    },
+    {
+      "id": "DONE-15",
+      "card": "KAR-517"
+    },
+    {
+      "id": "DONE-14",
+      "card": "KAR-516"
+    },
+    {
+      "id": "DONE-16",
+      "card": "KAR-518"
+    },
+    {
+      "id": "DONE-17",
+      "card": "KAR-519"
+    },
+    {
+      "id": "DONE-18",
+      "card": "KAR-520"
+    },
+    {
+      "id": "DONE-19",
+      "card": "KAR-521"
+    },
+    {
+      "id": "DONE-20",
+      "card": "KAR-522"
+    },
+    {
+      "id": "DONE-21",
+      "card": "KAR-523"
+    },
+    {
+      "id": "DONE-22",
+      "card": "KAR-524"
+    },
+    {
+      "id": "DONE-23",
+      "card": "KAR-525"
+    },
+    {
+      "id": "KH-005",
+      "card": "KAR-526"
+    },
+    {
+      "id": "KH-006",
+      "card": "KAR-527"
+    },
+    {
+      "id": "KH-007",
+      "card": "KAR-528"
+    },
+    {
+      "id": "KH-008",
+      "card": "KAR-529"
+    },
+    {
+      "id": "KH-010",
+      "card": "KAR-530"
+    },
+    {
+      "id": "KH-012",
+      "card": "KAR-531"
+    },
+    {
+      "id": "KH-015",
+      "card": "KAR-532"
+    },
+    {
+      "id": "KH-016",
+      "card": "KAR-533"
+    },
+    {
+      "id": "KH-026",
+      "card": "KAR-534"
+    },
+    {
+      "id": "KH-027",
+      "card": "KAR-535"
+    },
+    {
+      "id": "KH-028",
+      "card": "KAR-536"
+    },
+    {
+      "id": "KH-029",
+      "card": "KAR-537"
+    },
+    {
+      "id": "KH-030",
+      "card": "KAR-538"
+    },
+    {
+      "id": "KH-031",
+      "card": "KAR-539"
+    },
+    {
+      "id": "KH-032",
+      "card": "KAR-540"
+    },
+    {
+      "id": "KH-033",
+      "card": "KAR-541"
+    },
+    {
+      "id": "KH-034",
+      "card": "KAR-542"
+    },
+    {
+      "id": "KH-035",
+      "card": "KAR-543"
+    },
+    {
+      "id": "KH-036",
+      "card": "KAR-544"
+    },
+    {
+      "id": "KH-037",
+      "card": "KAR-545"
+    },
+    {
+      "id": "KH-039",
+      "card": "KAR-546"
+    },
+    {
+      "id": "KH-017",
+      "card": "KAR-547"
+    },
+    {
+      "id": "KH-018",
+      "card": "KAR-548"
+    },
+    {
+      "id": "KH-019",
+      "card": "KAR-549"
+    },
+    {
+      "id": "KH-020",
+      "card": "KAR-550"
+    },
+    {
+      "id": "KH-021",
+      "card": "KAR-551"
+    },
+    {
+      "id": "KH-022",
+      "card": "KAR-552"
+    },
+    {
+      "id": "KH-023",
+      "card": "KAR-553"
+    },
+    {
+      "id": "KH-024",
+      "card": "KAR-554"
+    },
+    {
+      "id": "KH-025",
+      "card": "KAR-555"
+    },
+    {
+      "id": "KH-040",
+      "card": "KAR-556"
+    },
+    {
+      "id": "KH-041",
+      "card": "KAR-557"
+    },
+    {
+      "id": "KH-042",
+      "card": "KAR-558"
+    },
+    {
+      "id": "KH-043",
+      "card": "KAR-559"
+    },
+    {
+      "id": "KH-044",
+      "card": "KAR-560"
+    },
+    {
+      "id": "KH-045",
+      "card": "KAR-561"
+    },
+    {
+      "id": "KH-046",
+      "card": "KAR-562"
+    },
+    {
+      "id": "KH-047",
+      "card": "KAR-563"
+    },
+    {
+      "id": "KH-048",
+      "card": "KAR-564"
+    },
+    {
+      "id": "KH-049",
+      "card": "KAR-565"
+    },
+    {
+      "id": "KH-050",
+      "card": "KAR-566"
+    },
+    {
+      "id": "KH-068",
+      "card": "KAR-567"
+    },
+    {
+      "id": "KH-051",
+      "card": "KAR-568"
+    },
+    {
+      "id": "KH-052",
+      "card": "KAR-569"
+    },
+    {
+      "id": "KH-053",
+      "card": "KAR-570"
+    },
+    {
+      "id": "KH-054",
+      "card": "KAR-571"
+    },
+    {
+      "id": "KH-055",
+      "card": "KAR-572"
+    },
+    {
+      "id": "KH-056",
+      "card": "KAR-573"
+    },
+    {
+      "id": "KH-057",
+      "card": "KAR-574"
+    },
+    {
+      "id": "KH-058",
+      "card": "KAR-575"
+    },
+    {
+      "id": "KH-059",
+      "card": "KAR-576"
+    },
+    {
+      "id": "KH-060",
+      "card": "KAR-577"
+    },
+    {
+      "id": "KH-061",
+      "card": "KAR-578"
+    },
+    {
+      "id": "KH-062",
+      "card": "KAR-579"
+    },
+    {
+      "id": "KH-063",
+      "card": "KAR-580"
+    },
+    {
+      "id": "KH-064",
+      "card": "KAR-581"
+    },
+    {
+      "id": "KH-065",
+      "card": "KAR-582"
+    },
+    {
+      "id": "KH-066",
+      "card": "KAR-583"
+    },
+    {
+      "id": "KH-067",
+      "card": "KAR-584"
+    },
+    {
+      "id": "KH-069",
+      "card": "KAR-585"
+    }
+  ],
+  "partial": [],
+  "remaining": [],
+  "columnCounts": {
+    "Ближайшие задачи": 9,
+    "В работе": 0,
+    "Проверка": 1,
+    "Бэклог": 60,
+    "Готово": 23,
+    "Отложено": 6
+  },
+  "completedNativeStatus": 23,
+  "pinned": "PLAN-00",
+  "verified": "99 unique creation records; all 60 backlog cards and all 23 done cards confirmed with column selection; nearest column selection 9; review 1 and deferred 6 visible."
+}

@@ -3,7 +3,7 @@
   height: 100%;
   overflow-y: auto;
   padding: 24px 32px 40px;
-  background: #F5F7FA;
+  background: var(--pms-canvas, #F5F7FA);
 }
 
 .pageHeader {
@@ -17,7 +17,7 @@
 .pageTitle {
   font-size: 22px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 /* ─── Room type tabs ──────────────────────────────────────────────────────────── */
@@ -40,8 +40,8 @@
   font-family: inherit;
   transition: all 0.15s;
 }
-.rtTab:hover { border-color: #1E88E5; color: #1E88E5; }
-.rtTabActive { background: #1E88E5; border-color: #1E88E5; color: #fff; }
+.rtTab:hover { border-color: var(--pms-accent, #1E88E5); color: var(--pms-accent, #1E88E5); }
+.rtTabActive { background: var(--pms-accent, #1E88E5); border-color: var(--pms-accent, #1E88E5); color: #fff; }
 
 /* ─── Sub-tabs ─────────────────────────────────────────────────────────────────── */
 .subTabs {
@@ -63,7 +63,7 @@
   font-family: inherit;
 }
 .subTab:hover { background: #E8EDF3; }
-.subTabActive { background: #0F1F3F; color: #fff; }
+.subTabActive { background: var(--pms-ink, #0F1F3F); color: #fff; }
 
 /* ─── Panel card ─────────────────────────────────────────────────────────────── */
 .panel {
@@ -78,7 +78,7 @@
   justify-content: space-between;
   align-items: center;
   padding: 12px 18px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-bottom: 1px solid #E5E7EB;
   gap: 12px;
 }
@@ -86,7 +86,7 @@
 .panelTitle {
   font-size: 15px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .panelActions {
@@ -112,7 +112,7 @@
 .calMonthLabel {
   font-size: 14px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   min-width: 130px;
   text-align: center;
 }
@@ -137,7 +137,7 @@
   border-radius: 6px;
   padding: 5px 12px;
   cursor: pointer;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
@@ -165,7 +165,7 @@
   left: 0;
   z-index: 3;
   padding: 7px 12px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-right: 1px solid #E5E7EB;
   border-bottom: 1px solid #E5E7EB;
   font-weight: 600;
@@ -178,7 +178,7 @@
 .calDayHead {
   padding: 5px 3px 4px;
   text-align: center;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-right: 1px solid #F1F5F9;
   border-bottom: 1px solid #E5E7EB;
 }
@@ -186,7 +186,7 @@
 .calDayNum {
   font-size: 13px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   line-height: 1.1;
 }
 
@@ -199,7 +199,7 @@
 .weekend { background: #FEF3F2; }
 .weekend .calDow { color: #F87171; }
 .today { background: rgba(30,136,229,0.1); }
-.today .calDayNum { color: #1E88E5; }
+.today .calDayNum { color: var(--pms-accent, #1E88E5); }
 
 /* ─── Inventory cells ─────────────────────────────────────────────────────────── */
 .invCell {
@@ -307,7 +307,7 @@
 .rowName {
   font-size: 13px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .rowMeta {
@@ -318,7 +318,7 @@
 
 /* ─── Buttons ─────────────────────────────────────────────────────────────── */
 .btnPrimary {
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   padding: 8px 16px;
@@ -333,8 +333,8 @@
 
 .btnGhost {
   background: transparent;
-  color: #1E88E5;
-  border: 1px solid #1E88E5;
+  color: var(--pms-accent, #1E88E5);
+  border: 1px solid var(--pms-accent, #1E88E5);
   padding: 7px 14px;
   border-radius: 8px;
   font-size: 13px;
@@ -375,7 +375,7 @@
 .modalTitle {
   font-size: 16px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .closeBtn {
@@ -421,13 +421,13 @@
   padding: 8px 12px;
   font-size: 14px;
   font-family: inherit;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   background: #fff;
   outline: none;
   width: 100%;
   box-sizing: border-box;
 }
-.input:focus { border-color: #1E88E5; box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
+.input:focus { border-color: var(--pms-accent, #1E88E5); box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
 
 .checkRow {
   display: flex;
@@ -445,7 +445,7 @@
 .checkName {
   font-size: 13px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .checkHint {
@@ -479,7 +479,7 @@
   border-radius: 50%;
   transition: transform 0.2s;
 }
-.toggle input:checked + .toggleSlider { background: #1E88E5; }
+.toggle input:checked + .toggleSlider { background: var(--pms-accent, #1E88E5); }
 .toggle input:checked + .toggleSlider::before { transform: translateX(16px); }
 
 .btnDelete {
@@ -509,7 +509,7 @@
 .btnCancel:hover { background: #F9FAFB; }
 
 .btnSave {
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -526,7 +526,7 @@
 .empty {
   padding: 48px;
   text-align: center;
-  color: #8896AB;
+  color: var(--pms-muted, #8896AB);
   font-size: 14px;
 }
 

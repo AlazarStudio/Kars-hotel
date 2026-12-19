@@ -278,7 +278,7 @@ function HotelsSection() {
                   <td className={classes.muted}>{fmt(t.createdAt)}</td>
                   <td>
                     <div className={classes.rowActions}>
-                      <button className={classes.btnAction} onClick={() => handleImpersonate(t)} disabled={!t.isActive || impersonatingId === t.id} title="Войти от имени">
+                      <button className={classes.btnAction} onClick={() => handleImpersonate(t)} disabled={!t.isActive || impersonatingId !== null} title="Войти от имени">
                         {impersonatingId === t.id ? '…' : 'Войти'}
                       </button>
                       <button className={classes.btnAction} onClick={() => setEditId(t.id)} title="Изменить карточку гостиницы">

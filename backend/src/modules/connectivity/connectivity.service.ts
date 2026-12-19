@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { installTerms } from '../rate-plans/channel-terms';
 import { createHash } from 'node:crypto';
 import { OwnerInviteService } from '../auth/owner-invite.service';
 import { PartnerPlanQuery, pickPartnerPlans } from '../rate-plans/partner-tariff-match';
@@ -26,6 +27,7 @@ import { validateChannelGuests } from './dto/channel-guest.dto';
 import { ConnectCreateReservationDto } from './dto/connect-create-reservation.dto';
 import { ConnectUpdateReservationDto } from './dto/connect-update-reservation.dto';
 import { ConnectReservationMealsDto } from './dto/connect-reservation-meals.dto';
+import { ConnectExtranetDto } from './dto/connect-extranet.dto';
 import { ConnectRegisterHotelDto } from './dto/connect-register-hotel.dto';
 import { ConnectContractPricesDto } from './dto/connect-contract-prices.dto';
 import { ReviewCorporateTariffDto } from './dto/review-corporate-tariff.dto';
@@ -94,6 +96,8 @@ export class ConnectivityService {
            выключенная — это «временно не работает», архивная — «удалена». */
         archivedAt: null,
         slug: { not: ConnectivityService.PLATFORM_SLUG },
+        extranetKey: null,
+        AND: [{ OR: [{ onboardingState: null }, { onboardingState: 'ACTIVE' }] }],
         /* Разовая гостиница видимости в каталоге не имеет по определению
            (partnerVisible у неё выключен), поэтому она идёт своей веткой, а не
            «скрытой»: иначе `includeHidden` подмешивал бы разовые туда, где их
@@ -119,6 +123,122 @@ export class ConnectivityService {
       ...this.mapHotel(t),
       categoryCount: countByTenant.get(t.id) ?? 0,
     }));
+  }
+
+  // При потере HTTP-ответа повтор возвращает ту же карточку. Внешняя категория
+  // хранится как справочная информация, физические номера из неё не создаются.
+  async registerExtranet(dto: ConnectExtranetDto, partnerId: string) {
+    const extranetKey = JSON.stringify([partnerId, 'travelline', dto.propertyId]);
+    const slug = 'tl-' + createHash('sha256').update(extranetKey).digest('hex').slice(0, 24);
+    const tenant = await this.prisma.admin.tenant.upsert({
+      where: { extranetKey },
+      update: {},
+      create: {
+        slug, extranetKey, provisional: false, partnerVisible: false,
+        name: dto.name.trim(), city: dto.city.trim(), address: dto.address.trim(),
+        email: dto.email, phone: dto.phone, description: dto.description, stars: dto.stars,
+        extranetContent: {
+          provider: 'travelline', propertyId: dto.propertyId,
+          categories: dto.categories.map(({ id, name }) => ({ id, name })),
+        },
+      },
+      select: { slug: true, name: true, archivedAt: true, isActive: true },
+    });
+    if (tenant.archivedAt || !tenant.isActive) throw new ConflictException('Карточка экстранета недоступна');
+    return { id: tenant.slug, name: tenant.name };
+  }
+
+  async registerOnboarding(applicationId: string, dto: ConnectRegisterHotelDto, partnerId: string) {
+    const onboardingKey = JSON.stringify([partnerId, applicationId]);
+    const slug = 'kh-' + createHash('sha256').update(onboardingKey).digest('hex').slice(0, 24);
+    const tenant = await this.prisma.admin.tenant.upsert({
+      where: { onboardingKey }, update: {},
+      create: {
+        slug, onboardingKey, onboardingState: 'WAITING', provisional: false, partnerVisible: false,
+        name: dto.name.trim(), city: dto.city?.trim() || null, phone: dto.phone?.trim() || null,
+        address: [dto.region?.trim(), dto.address?.trim()].filter(Boolean).join(', ') || null,
+        airportCode: dto.airportCode?.trim().toUpperCase() || null, capacity: dto.capacity ?? null,
+      },
+      select: { slug: true, name: true, archivedAt: true, isActive: true },
+    });
+    if (tenant.archivedAt || !tenant.isActive) throw new ConflictException('Гостиница недоступна');
+    return { id: tenant.slug, name: tenant.name };
+  }
+
+  async onboardingStatus(partnerId: string, applicationId?: string) {
+    const db = this.prisma.admin;
+    const hotels = await db.tenant.findMany({
+      where: {
+        onboardingKey: applicationId ? JSON.stringify([partnerId, applicationId])
+          : { startsWith: JSON.stringify([partnerId]).slice(0, -1) + ',' },
+        isActive: true, archivedAt: null,
+      },
+      select: {
+        id: true, slug: true, onboardingState: true,
+        users: { where: { isActive: true, isDispatcher: false, role: { code: 'OWNER' }, lastLoginAt: { not: null } },
+          select: { id: true }, take: 1 },
+        ownerInvites: { where: { partnerId, revoked: false }, orderBy: { createdAt: 'desc' },
+          select: { expiresAt: true, usedAt: true }, take: 1 },
+      },
+    });
+    if (!hotels.length) return [];
+    const tenantId = { in: hotels.map(h => h.id) };
+    const [rooms, plans] = await Promise.all([
+      db.room.findMany({ where: { tenantId, isActive: true, archivedAt: null,
+        roomType: { isActive: true, archivedAt: null } }, select: { tenantId: true, roomTypeId: true, roomType: { select: { name: true, maxOccupancy: true } } } }),
+      db.ratePlan.findMany({ where: { tenantId, isActive: true, OR: [{ partnerId }, { partnerId: null, forOperator: true }] },
+        select: { tenantId: true,
+          standardRates: { where: { price: { gt: 0 } }, select: { roomTypeId: true } },
+          rates: { where: { price: { gt: 0 }, date: { gte: new Date(new Date().toISOString().slice(0, 10)) } },
+            distinct: ['roomTypeId'], select: { roomTypeId: true } },
+        } }),
+    ]);
+    return hotels.map(h => {
+      const categories = new Set(rooms.filter(r => r.tenantId === h.id).map(r => r.roomTypeId));
+      const invite = h.ownerInvites[0];
+      return {
+        ...(applicationId && { categories: Array.from(categories, id => {
+          const rt = rooms.find(r => r.tenantId === h.id && r.roomTypeId === id)?.roomType;
+          return { id, name: rt?.name, capacity: rt?.maxOccupancy };
+        }) }),
+        hotelId: h.slug, state: h.onboardingState, owner: h.users.length > 0,
+        invited: !!invite && (!!invite.usedAt || invite.expiresAt > new Date()),
+        rooms: categories.size > 0,
+        tariff: plans.some(p => p.tenantId === h.id &&
+          [...p.standardRates, ...p.rates].some(r => categories.has(r.roomTypeId))),
+      };
+    });
+  }
+
+  async setOnboardingState(applicationId: string, partnerId: string, hotelId: string, state: string, terms?: unknown) {
+    if (!hotelId || (state !== 'ACTIVE' && state !== 'SUSPENDED')) throw new BadRequestException();
+    const [status] = await this.onboardingStatus(partnerId, applicationId);
+    if (!status || status.hotelId !== hotelId) throw new NotFoundException();
+    if (status.state === state) return { state };
+    if (state === 'ACTIVE' ? !(status.owner && status.rooms && (status.state === 'WAITING' ? terms : status.tariff)) : status.state !== 'ACTIVE') {
+      throw new ConflictException('Гостиница не готова к изменению статуса');
+    }
+    const update = {
+      where: { slug: hotelId, onboardingKey: JSON.stringify([partnerId, applicationId]),
+        isActive: true, archivedAt: null, onboardingState: status.state },
+      data: { onboardingState: state, partnerVisible: state === 'ACTIVE' },
+    };
+    if (status.state === 'WAITING') {
+      await this.prisma.admin.$transaction(async tx => {
+        if (!(await tx.tenant.updateMany(update)).count) throw new ConflictException();
+        const tenant = await tx.tenant.findUniqueOrThrow({ where: { slug: hotelId } });
+        await installTerms(tx, tenant.id, partnerId, terms);
+      });
+      return { state };
+    }
+    if (!(await this.prisma.admin.tenant.updateMany(update)).count) throw new ConflictException();
+    return { state };
+  }
+
+  private requireAdmission(tenant: { onboardingState?: string | null }) {
+    if (tenant.onboardingState && tenant.onboardingState !== 'ACTIVE') {
+      throw new ForbiddenException('Гостиница не допущена к размещению');
+    }
   }
 
   /**
@@ -356,6 +476,7 @@ export class ConnectivityService {
       throw new BadRequestException('checkOut must be after checkIn');
     }
     const tenant = await this.resolveTenant(slug);
+    this.requireAdmission(tenant);
     return this.prisma.forTenantExplicit(tenant.id, async (tx) => {
       const rooms = await this.activeRoomFund(tx);
       const byRoom = await this.overlappingRoomReservations(
@@ -404,6 +525,7 @@ export class ConnectivityService {
 
   async availabilityFor(slug: string, dto: ConnectAvailabilityDto, partnerId: string) {
     const tenant = await this.resolveTenant(slug);
+    this.requireAdmission(tenant);
     const query = await this.partnerQuery(partnerId, dto);
 
     return this.runAsTenant(tenant.id, async () => {
@@ -463,7 +585,7 @@ export class ConnectivityService {
          предлагаются, а называются — диспетчер должен знать, почему цена не
          договорная. Тарифы других партнёров и с другими условиями не
          показываются вовсе. */
-      const chosen = pickPartnerPlans(await this.ratePlans.partnerPlans(partnerId), query);
+      const { chosen, managed } = await this.channelPlans(partnerId, query);
       const applying = new Set(
         chosen.filter((p) => p.operatorStatus?.applies === true).map((p) => p.id),
       );
@@ -504,7 +626,7 @@ export class ConnectivityService {
         );
         const ratePlans: OfferRatePlan[] = planPrices
           // Свои тарифы отеля — всем; тариф партнёра — только выбранный и подтверждённый.
-          .filter((p) => p.partnerId == null || applying.has(p.ratePlanId))
+          .filter((p) => (!managed && p.partnerId == null) || applying.has(p.ratePlanId))
           .map((p) => ({
             ratePlanId: p.ratePlanId,
             code: p.code,
@@ -523,6 +645,7 @@ export class ConnectivityService {
 
         // Back-compat nightly rate: cheapest plan's nightly, else cheapest
         // configured rate on the first night, else the category base price.
+        if (managed && !ratePlans.some(p => p.forOperator)) continue;
         const corporateNightly = corporateApplies
           ? (ratePlans.find((p) => p.forOperator)?.nightlyFrom ?? null)
           : null;
@@ -625,6 +748,7 @@ export class ConnectivityService {
         const replay = await this.reservations.findChannelReservation(channel);
         if (replay) return { hotelId: tenant.id, slug: tenant.slug, ...replay };
       }
+      this.requireAdmission(tenant);
       preflightStarted = true;
       const query = await this.partnerQuery(partnerId, dto);
       // Validate the category belongs to this hotel.
@@ -651,7 +775,7 @@ export class ConnectivityService {
          подтверждённый. Раньше проходил любой тариф по id, и партнёр мог
          забронировать по неподтверждённому или чужому. Без тарифа в запросе —
          берётся подходящий сам, если он один. */
-      const chosen = pickPartnerPlans(await this.ratePlans.partnerPlans(partnerId), query);
+      const { chosen, managed } = await this.channelPlans(partnerId, query);
       const planPrices = await this.availability.priceByPlan(
         dto.categoryId,
         dto.checkIn,
@@ -665,6 +789,9 @@ export class ConnectivityService {
          партнёр честно бронировал без тарифа, а мы подставляли его сами. */
       const priced = new Set(planPrices.filter((p) => p.total != null).map((p) => p.ratePlanId));
       const applying = chosen.filter((p) => p.operatorStatus?.applies === true && priced.has(p.id));
+      if (managed && !applying.some(p => p.channelTerms && (!dto.ratePlanId || dto.ratePlanId === p.id))) {
+        throw new ConflictException('На эти даты нет согласованной цены Kars Avia');
+      }
       let planIdToUse = dto.ratePlanId;
       if (!planIdToUse && applying.length === 1) planIdToUse = applying[0].id;
       if (!planIdToUse && applying.length > 1) {
@@ -1245,6 +1372,14 @@ export class ConnectivityService {
   /* Условия запроса партнёра (29.09.2026): коды юрлица и заказчика — из его
    * справочника. Незнакомый код — как неназванный: тарифа под незнакомую
    * авиакомпанию у гостиницы быть не может, и подойдёт общий. */
+  private async channelPlans(partnerId: string, query: PartnerPlanQuery) {
+    const plans = await this.ratePlans.partnerPlans(partnerId);
+    // Keep an unmatched crew request from falling back to public room prices.
+    const managed = query.guestKind === 'CREW' && plans.some(p => p.channelTerms);
+    const chosen = pickPartnerPlans(managed ? plans.filter(p => p.channelTerms) : plans, query);
+    return { chosen, managed };
+  }
+
   private async partnerQuery(
     partnerId: string,
     dto: { account?: string; customer?: string; guestKind?: 'CREW' | 'DISRUPTION' },
@@ -1279,8 +1414,11 @@ export class ConnectivityService {
 
   /* Э10 · пригласить владельца. Ссылку партнёр собирает сам из своего адреса
      PMS (как для входа диспетчера): PMS отдаёт только одноразовый токен. */
-  async inviteOwner(slug: string, dto: { email: string; fullName: string }, partnerId: string) {
+  async inviteOwner(slug: string, dto: { email: string; fullName: string; applicationId?: string }, partnerId: string) {
     const tenant = await this.resolveTenant(slug);
+    if (tenant.onboardingKey && tenant.onboardingKey !== JSON.stringify([partnerId, dto.applicationId])) {
+      throw new ForbiddenException();
+    }
     const invite = await this.ownerInvites.create(tenant.id, dto, partnerId);
     return { ...invite, cabinet: await this.ownerInvites.status(tenant.id) };
   }
@@ -1323,7 +1461,9 @@ export class ConnectivityService {
      *
      * Выключенную — только на чтение (`allowInactive`: карточка и номерной
      * фонд, их смотрит администратор): бронь и наличие мест в неё закрыты. */
-    if (!tenant || (!tenant.isActive && !opts.allowInactive)) {
+    // Скрытую гостиницу всё ещё можно бронировать по slug. Для экстранета
+    // закрываем также прямой путь, включая активацию разовой гостиницы и SSO.
+    if (!tenant || tenant.extranetKey || (!tenant.isActive && !opts.allowInactive)) {
       throw new NotFoundException(`Hotel '${slug}' not found`);
     }
     return tenant;

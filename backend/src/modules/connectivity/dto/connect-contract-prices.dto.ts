@@ -141,6 +141,8 @@ export class ConnectContractPriceRowDto {
   customer?: ConnectDirectoryRefDto | null;
 }
 
+const priceBases = ['category', 'class', 'kind', 'default-class'] as const;
+
 /** Ячейка сетки: категория × число гостей → цена (копейки). */
 export class ConnectFillCellDto {
   @ApiProperty()
@@ -157,6 +159,11 @@ export class ConnectFillCellDto {
   @IsInt()
   @Min(0)
   price!: number;
+
+  @ApiPropertyOptional({ enum: [...priceBases], description: 'Основание подбора цены в Авии' })
+  @IsOptional()
+  @IsIn(priceBases)
+  basis?: (typeof priceBases)[number];
 }
 
 /** Срез договора: авиакомпания × вид брони × питание. */

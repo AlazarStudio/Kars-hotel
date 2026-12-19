@@ -67,7 +67,7 @@ function transformTimeline(data) {
           adults: res.adults,
           children: res.children,
           notes: res.notes ?? '',
-          totalPrice: res.totalPrice ? Number(res.totalPrice) : 0,
+          totalPrice: res.totalPrice == null ? null : Number(res.totalPrice),
           source: res.source?.toLowerCase() ?? 'direct',
           channelManaged: res.channelManaged ?? false,
           guestKind: res.guestKind ?? null,

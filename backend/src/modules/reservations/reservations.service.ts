@@ -12,6 +12,7 @@ import { TenantContext } from '../../common/context/tenant-context';
 import { TimelineService } from '../timeline/timeline.service';
 import { TimelineGateway } from '../timeline/timeline.gateway';
 import { FolioService } from '../folio/folio.service';
+import { syncRoomCharges } from '../folio/accommodation-charges';
 import { HousekeepingService } from '../housekeeping/housekeeping.service';
 import { PartnerWebhookService } from '../connectivity/partner-webhook.service';
 import { CreateReservationDto } from './dto/create-reservation.dto';
@@ -233,6 +234,11 @@ export class ReservationsService {
         RETURNING id, status, version, place_number
       `;
 
+      await syncRoomCharges(tx, {
+        id: res.id, tenantId, checkIn: dto.checkIn.slice(0, 10), checkOut: dto.checkOut.slice(0, 10),
+        totalPrice: dto.totalPrice ?? null, status: initialStatus, channelManaged: channel ? true : dto.channelManaged ?? false,
+      }, { initialise: true });
+
       this.logger.log(`Reservation created: ${res.id} room ${dto.roomId} place ${placeNumber}`);
       return {
         ok: true,
@@ -389,7 +395,7 @@ export class ReservationsService {
           arrival_at, departure_at, flight
         FROM reservation
         WHERE id = ${id}::uuid
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
       `;
 
       if (!rows.length) return { ok: false, reason: 'NOT_FOUND' };
@@ -436,7 +442,11 @@ export class ReservationsService {
          партнёр не получал guest.checked_out. Тот же статус повторно —
          не новый факт: форма шлёт его при каждом сохранении. */
       const fact = status !== cur.status && isFact(status) ? status : null;
-      if (fact && !(await this.admitFact(tx, id, fact, cur.status))) {
+      // Только новый автоматический счёт требует сначала пересчитать сумму.
+      // Старый/партнёрский выезд по-прежнему проверяем до UPDATE.
+      const deferBalance = fact === 'CHECKED_OUT' && !cur.channel_managed &&
+        (await tx.folio.findUnique({ where: { reservationId: id } }))?.automaticRoomCharges === true;
+      if (fact && !(await this.admitFact(tx, id, fact, cur.status, !deferBalance))) {
         return { ok: false, reason: 'WRONG_STATUS', fact };
       }
 
@@ -563,6 +573,9 @@ export class ReservationsService {
         WHERE id = ${id}::uuid
         RETURNING id, version, status
       `;
+      await syncRoomCharges(tx, { id, tenantId, checkIn, checkOut,
+        totalPrice, status, channelManaged: cur.channel_managed });
+      if (deferBalance) await this.folioService.assertZeroBalance(id, tx);
       if (fact) await this.stampFact(tx, id, fact, roomId);
 
       this.logger.log(`Reservation updated: ${res.id} place ${placeNumber}`);
@@ -829,8 +842,8 @@ export class ReservationsService {
       | { ok: false; reason: 'NOT_FOUND' | 'WRONG_STATUS' };
 
     const result = await this.prisma.forTenant(async (tx): Promise<TxResult> => {
-      const rows = await tx.$queryRaw<{ id: string; status: string; room_id: string }[]>`
-        SELECT id, status, room_id FROM reservation WHERE id = ${id}::uuid LIMIT 1
+      const rows = await tx.$queryRaw<{ id: string; status: string; room_id: string; channel_managed: boolean }[]>`
+        SELECT id, status, room_id, channel_managed FROM reservation WHERE id = ${id}::uuid LIMIT 1 FOR UPDATE
       `;
       if (!rows.length) return { ok: false, reason: 'NOT_FOUND' };
       const cur = rows[0];
@@ -846,6 +859,9 @@ export class ReservationsService {
         WHERE id = ${id}::uuid
         RETURNING id, version
       `;
+      if (fact === 'NO_SHOW') {
+        await syncRoomCharges(tx, { id, tenantId, checkIn: '', checkOut: '', totalPrice: null, status: fact, channelManaged: cur.channel_managed });
+      }
       await this.stampFact(tx, id, fact, cur.room_id, at);
 
       return { ok: true, ...res, before: cur.status, roomId: cur.room_id };
@@ -871,9 +887,10 @@ export class ReservationsService {
     id: string,
     fact: Fact,
     status: string,
+    checkBalance = true,
   ): Promise<boolean> {
     if (!FACTS[fact].from.includes(status)) return false;
-    if (fact === 'CHECKED_OUT') await this.folioService.assertZeroBalance(id, tx);
+    if (fact === 'CHECKED_OUT' && checkBalance) await this.folioService.assertZeroBalance(id, tx);
     return true;
   }
 
@@ -990,7 +1007,7 @@ export class ReservationsService {
       const rows = await tx.$queryRaw<
         { id: string; status: string; version: number; channel_managed: boolean }[]
       >`
-        SELECT id, status, version, channel_managed FROM reservation WHERE id = ${id}::uuid LIMIT 1
+        SELECT id, status, version, channel_managed FROM reservation WHERE id = ${id}::uuid LIMIT 1 FOR UPDATE
       `;
       if (!rows.length) return { ok: false, reason: 'NOT_FOUND' };
       const cur = rows[0];
@@ -1010,6 +1027,8 @@ export class ReservationsService {
         RETURNING id, version
       `;
 
+      await syncRoomCharges(tx, { id, tenantId, checkIn: '', checkOut: '', totalPrice: null,
+        status: 'CANCELLED', channelManaged: cur.channel_managed });
       return { ok: true, id: res.id, version: res.version, before: cur.status };
     });
 

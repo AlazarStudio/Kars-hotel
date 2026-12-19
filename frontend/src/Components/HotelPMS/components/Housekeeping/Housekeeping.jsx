@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import { useMemo, useState } from 'react';
 import classes from './Housekeeping.module.css';
 import { ROOM_STATUS_CONFIG, ROOM_STATUS_FLOW } from '../../shared/status-config';
@@ -437,17 +438,10 @@ function Housekeeping() {
 
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <div className={classes.pageTitle}>Уборка</div>
-      </div>
+
 
       {/* Tabs */}
-      <div style={{
-        display: 'flex',
-        gap: 0,
-        marginBottom: 20,
-        borderBottom: '2px solid #E0E7F0',
-      }}>
+      <SectionToolbar><div role="group" aria-label="Вид уборки">
         {[
           { key: 'rooms', label: 'Номера' },
           { key: 'tasks', label: `Задачи${activeTaskCount > 0 ? ` (${activeTaskCount})` : ''}` },
@@ -455,6 +449,7 @@ function Housekeeping() {
           <button
             key={key}
             type="button"
+            aria-pressed={tab === key}
             onClick={() => setTab(key)}
             style={{
               padding: '8px 20px',
@@ -472,7 +467,7 @@ function Housekeeping() {
             {label}
           </button>
         ))}
-      </div>
+      </div></SectionToolbar>
 
       {tab === 'rooms' ? <RoomsTab /> : <TasksTab />}
     </div>

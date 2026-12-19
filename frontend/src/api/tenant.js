@@ -1,5 +1,23 @@
 import { api } from './client';
 
+export async function loadTerms() {
+  return (await api.get('/tenant/hotel-setup/terms')).data;
+}
+
+export async function sendOffer(body) {
+  return (await api.post('/tenant/hotel-setup/offer', body)).data;
+}
+
+export async function hotelSetupStatus() {
+  return (await api.get('/tenant/hotel-setup')).data;
+}
+
+export async function submitHotelSetup(revision) {
+  return (await api.post('/tenant/hotel-setup/submit', {}, {
+    headers: { 'X-Setup-Revision': revision },
+  })).data;
+}
+
 export async function getTenantSettings() {
   const { data } = await api.get('/tenant/settings');
   return data;

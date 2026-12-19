@@ -6,7 +6,7 @@ import { anonymizeReservation, cancelReservation, checkOut, markReservationViewe
 import { formStatuses } from '../../shared/booking-statuses';
 import { reservationErrorText } from '../../shared/reservation-errors';
 import { useAuth } from '../../../../auth/AuthContext';
-import { useFolio, useAddPayment } from '../../../../hooks/api/useFolio';
+import FolioTab from './FolioTab';
 import { useReservationMeals } from '../../../../hooks/api/useMeals';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
@@ -74,80 +74,6 @@ function MealsTab({ reservationId }) {
         </table>
       </div>
       <p className={classes.mealsNote}>Заказ ведёт партнёр — изменения приходят от него.</p>
-    </div>
-  );
-}
-
-function FolioTab({ reservationId }) {
-  const { data: folio, isLoading } = useFolio(reservationId);
-  const addPaymentMutation = useAddPayment(reservationId);
-
-  if (isLoading) return <div className="p-4 text-sm text-gray-500">Загрузка счёта...</div>;
-  if (!folio) return null;
-
-  return (
-    <div className="space-y-4 p-1">
-      {/* Charges */}
-      <div>
-        <h3 className="font-medium text-sm mb-2">Начисления</h3>
-        {folio.charges?.length === 0 && (
-          <p className="text-sm text-gray-400">Начислений нет</p>
-        )}
-        <table className="w-full text-xs">
-          <tbody>
-            {folio.charges?.map((c) => (
-              <tr key={c.id} className="border-b">
-                <td className="py-1">{c.description}</td>
-                <td className="py-1 text-right">{c.quantity} × {Number(c.unitPrice).toLocaleString('ru-RU')} ₽</td>
-                <td className="py-1 text-right font-medium">{Number(c.total).toLocaleString('ru-RU')} ₽</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Payments */}
-      <div>
-        <h3 className="font-medium text-sm mb-2">Оплаты</h3>
-        {folio.payments?.length === 0 && (
-          <p className="text-sm text-gray-400">Оплат нет</p>
-        )}
-        {folio.payments?.map((p) => (
-          <div key={p.id} className="flex justify-between text-xs py-1 border-b">
-            <span>{p.method === 'CASH' ? 'Наличные' : p.method} ({p.type})</span>
-            <span className="font-medium">{Number(p.amount).toLocaleString('ru-RU')} ₽</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Balance */}
-      <div className="border-t pt-2 space-y-1 text-sm">
-        <div className="flex justify-between text-gray-600">
-          <span>Начислено:</span>
-          <span>{Number(folio.totalCharged ?? 0).toLocaleString('ru-RU')} ₽</span>
-        </div>
-        <div className="flex justify-between text-gray-600">
-          <span>Оплачено:</span>
-          <span>{Number(folio.totalPaid ?? 0).toLocaleString('ru-RU')} ₽</span>
-        </div>
-        <div className={`flex justify-between font-bold ${Number(folio.balance) > 0 ? 'text-red-600' : 'text-green-600'}`}>
-          <span>Остаток:</span>
-          <span>{Number(folio.balance ?? 0).toLocaleString('ru-RU')} ₽</span>
-        </div>
-      </div>
-
-      {/* Quick pay button */}
-      {Number(folio.balance) > 0 && (
-        <button
-          onClick={() => addPaymentMutation.mutate({ method: 'CASH', amount: Number(folio.balance) })}
-          disabled={addPaymentMutation.isPending}
-          className="w-full py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50"
-        >
-          {addPaymentMutation.isPending
-            ? 'Обработка...'
-            : `Принять ${Number(folio.balance).toLocaleString('ru-RU')} ₽ (наличные)`}
-        </button>
-      )}
     </div>
   );
 }
@@ -256,7 +182,7 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
   const room = rooms.find(r => r.id === form.roomId);
   const category = categories.find(c => c.id === room?.categoryId);
   const pricePerNight = category?.basePrice || 0;
-  const computedTotal = nights * pricePerNight;
+  const computedTotal = nights * Math.round(pricePerNight * 100) / 100;
 
   // A partner/corporate booking is priced by its rate plan and stores that
   // total on the reservation; the category base price is just the rack rate.
@@ -270,10 +196,10 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
     form.roomId === booking.roomId &&
     form.checkIn === booking.checkIn &&
     form.checkOut === booking.checkOut;
-  const totalPrice = priceUnchanged && storedTotal != null ? storedTotal : computedTotal;
+  const totalPrice = priceUnchanged ? storedTotal : category ? computedTotal : null;
   // Nightly figure shown next to the total — derived from the effective total
   // so the line stays consistent even for a stored rate-plan price.
-  const displayNightly = nights > 0 ? Math.round(totalPrice / nights) : pricePerNight;
+  const displayNightly = nights > 0 ? Math.round(totalPrice * 100 / nights) / 100 : pricePerNight;
 
   // Availability check for the selected room
   const conflict = useMemo(() => {
@@ -304,7 +230,8 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
         ...form,
         adults: Number(form.adults),
         children: Number(form.children),
-        totalPrice,
+        // Keep unknown prices unset and preserve the channel's existing zero-price handling.
+        totalPrice: isChannelManaged ? totalPrice || undefined : totalPrice ?? undefined,
       });
     } finally {
       setSaving(false);
@@ -401,7 +328,7 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
           )}
 
           {activeTab === 'folio' && !isNew ? (
-            <FolioTab reservationId={booking.id} />
+            <FolioTab reservationId={booking.id} channelManaged={isChannelManaged} />
           ) : activeTab === 'meals' && !isNew ? (
             <MealsTab reservationId={booking.id} />
           ) : (
@@ -565,7 +492,7 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
               <textarea className={classes.formTextarea} value={form.notes} onChange={set('notes')} placeholder="Особые пожелания, комментарии..." />
             </div>
 
-            {nights > 0 && (
+            {nights > 0 && totalPrice != null && (
               <div className={`${classes.priceRow} ${classes.formFull}`}>
                 <div>
                   <div className={classes.priceLabel}>{nights} ноч. × {displayNightly.toLocaleString('ru-RU')} ₽</div>
@@ -593,25 +520,25 @@ function BookingForm({ booking, rooms, categories, bookings = [], onSave, onCanc
               {' '}— отменить можно только на стороне партнёра.
             </div>
           )}
-          {!isNew && !isChannelManaged && ['new', 'confirmed'].includes(booking?.status) && (
+          {activeTab !== 'folio' && !isNew && !isChannelManaged && ['new', 'confirmed'].includes(booking?.status) && (
             <button className={classes.btnDanger} onClick={openCancel}>
               Отменить бронь
             </button>
           )}
-          {canAnonymize && (
+          {activeTab !== 'folio' && canAnonymize && (
             <button className={classes.btnSecondary} onClick={handleAnonymize}>
               Обезличить
             </button>
           )}
           <button className={classes.btnSecondary} onClick={onClose}>Закрыть</button>
-          <button
+          {activeTab !== 'folio' && <button
             className={classes.btnPrimary}
             onClick={handleSave}
             disabled={!canSave || saving}
             title={conflict ? 'Номер занят в выбранные даты' : undefined}
           >
             {saving ? 'Сохранение...' : isNew ? 'Создать бронь' : 'Сохранить'}
-          </button>
+          </button>}
         </div>
       </div>
 

@@ -1,3 +1,4 @@
+import { agreedRate } from '../rate-plans/channel-terms';
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -423,6 +424,7 @@ export class AvailabilityService {
           name: true,
           mealPlan: true,
           partnerId: true,
+          channelTerms: true,
           partnerAccountId: true,
           partnerCustomerId: true,
           guestKind: true,
@@ -520,7 +522,8 @@ export class AvailabilityService {
         for (const date of stayDates) {
           const day = format(date, 'yyyy-MM-dd');
           const daily = dailyFor(plan.id, day, isPartnerPlan);
-          const eff: Prisma.Decimal | null =
+          const agreed = plan.channelTerms ? agreedRate(plan.channelTerms, roomTypeId, guests ?? 1, day) : null;
+          const eff: Prisma.Decimal | null = plan.channelTerms ? (agreed == null ? null : new Prisma.Decimal(agreed)) :
             daily ??
             baseline.resolve(plan.id, roomTypeId, day, guests) ??
             (isPartnerPlan ? null : baseFallback);

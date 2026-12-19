@@ -1,0 +1,10 @@
+allowBuilds:
+  '@nestjs/core': true
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+
+# pnpm 11 reads overrides here. Keep in sync with package.json for pnpm 10.
+overrides:
+  proxy-addr: '>=2.0.8'
+  multer: '>=2.3.0'

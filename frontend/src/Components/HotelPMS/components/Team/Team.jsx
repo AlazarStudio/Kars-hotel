@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import { useState } from 'react';
 import { useTenantUsers, useDeleteUser, useResetUserPassword } from '../../../../hooks/api/useTenantUsers';
 import InviteUserModal from './InviteUserModal';
@@ -40,12 +41,12 @@ export default function Team() {
 
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <h1 className={classes.pageTitle}>Команда</h1>
+      <SectionToolbar>
+
         <button type="button" onClick={() => setShowInvite(true)} className={formClasses.btnPrimary}>
           + Пригласить сотрудника
         </button>
-      </div>
+      </SectionToolbar>
 
       <div className={classes.card}>
         <table className={classes.table}>

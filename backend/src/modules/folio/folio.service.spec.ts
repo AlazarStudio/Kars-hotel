@@ -7,6 +7,8 @@ import { TenantContext } from '../../common/context/tenant-context';
 
 function service(reservation: { id: string; tenantId: string } | null) {
   const tx = {
+    $queryRaw: jest.fn(async () => reservation ? [reservation] : []),
+    auditLog: { create: jest.fn(), findMany: jest.fn(async () => []) },
     reservation: { findUnique: jest.fn(async () => reservation) },
     folio: {
       findUnique: jest.fn(async () => null),
@@ -38,10 +40,10 @@ describe('FolioService — только своя бронь', () => {
   });
 
   it('своя бронь: счёт создаётся на её гостиницу, начисление — в журнал', async () => {
-    const { svc, tx, prisma } = service({ id: 'r1', tenantId: 't-own' });
+    const { svc, tx } = service({ id: 'r1', tenantId: 't-own' });
     await svc.addCharge('r1', { type: 'MANUAL', description: 'x', quantity: 2, unitPrice: 5 } as never, 'u1');
     expect(tx.folio.create).toHaveBeenCalledWith({ data: { tenantId: 't-own', reservationId: 'r1' } });
-    expect(prisma.writeAuditLog).toHaveBeenCalledWith(expect.objectContaining({ entity: 'folio', action: 'charge.add', userId: 'u1' }));
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ entity: 'folio', action: 'charge.add', userId: 'u1' }) });
   });
 
   it('строка удаляется только из счёта ЭТОЙ брони', async () => {

@@ -20,7 +20,7 @@
   z-index: 5;
   margin: -24px -32px 10px;
   padding: 24px 32px 14px;
-  background: #F5F7FA;
+  background: var(--pms-canvas, #F5F7FA);
 }
 
 /* Черта и тень — только когда под шапкой уже есть прокрученное содержимое. */
@@ -31,7 +31,7 @@
 .pageTitle {
   font-size: 22px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .headerActions {
@@ -43,7 +43,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   padding: 9px 16px;
@@ -63,8 +63,8 @@
   align-items: center;
   gap: 7px;
   background: transparent;
-  color: #1E88E5;
-  border: 1px solid #1E88E5;
+  color: var(--pms-accent, #1E88E5);
+  border: 1px solid var(--pms-accent, #1E88E5);
   padding: 8px 14px;
   border-radius: 8px;
   font-size: 13.5px;
@@ -80,7 +80,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   padding: 11px 20px;
@@ -120,7 +120,7 @@
   height: 88px;
   border-radius: 50%;
   background: #F1F5F9;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -130,7 +130,7 @@
 .emptyTitle {
   font-size: 18px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   margin-bottom: 8px;
 }
 
@@ -163,7 +163,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-bottom: 1px solid #E5E7EB;
 }
 
@@ -206,7 +206,7 @@
 .catName {
   font-size: 15px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .catMeta {
@@ -223,7 +223,7 @@
 .catPrice {
   font-size: 14px;
   font-weight: 700;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   white-space: nowrap;
 }
 
@@ -269,14 +269,14 @@
 }
 
 .roomCard:hover {
-  border-color: #1E88E5;
+  border-color: var(--pms-accent, #1E88E5);
   box-shadow: 0 4px 12px rgba(30, 136, 229, 0.08);
 }
 
 .roomNumber {
   font-size: 16px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .roomMeta {
@@ -321,8 +321,8 @@
 }
 
 .addRoomCard:hover {
-  border-color: #1E88E5;
-  color: #1E88E5;
+  border-color: var(--pms-accent, #1E88E5);
+  color: var(--pms-accent, #1E88E5);
   background: rgba(30, 136, 229, 0.04);
 }
 
@@ -373,8 +373,8 @@
 .roomCardSelecting .roomNumber { padding-right: 22px; }
 
 .roomCardSelected {
-  border-color: #1E88E5;
-  box-shadow: 0 0 0 1px #1E88E5;
+  border-color: var(--pms-accent, #1E88E5);
+  box-shadow: 0 0 0 1px var(--pms-accent, #1E88E5);
   background: #F5FAFF;
 }
 
@@ -385,7 +385,7 @@
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: #1E88E5;
+  accent-color: var(--pms-accent, #1E88E5);
   cursor: pointer;
 }
 
@@ -394,7 +394,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 2px;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -449,7 +449,7 @@
   font-family: inherit;
 }
 
-.archiveToggle:hover { color: #1E88E5; }
+.archiveToggle:hover { color: var(--pms-accent, #1E88E5); }
 
 .archiveTable {
   width: 100%;

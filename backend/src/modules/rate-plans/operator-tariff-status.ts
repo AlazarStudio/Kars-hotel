@@ -30,6 +30,8 @@ export interface ContractPriceDoc {
   validTo: Date | string | null;
   vatRate: number | null;
   rows: unknown;
+  accountCode?: string | null;
+  fill?: unknown;
 }
 
 /* Цена тарифа приходит из ТРЁХ источников, и все три обязаны быть в отпечатке.

@@ -14,8 +14,13 @@ type T = {
   partnerVisible: boolean;
   provisional: boolean;
   archivedAt: Date | null;
+  extranetKey?: string;
+  onboardingState?: string;
 };
 const TENANTS: T[] = [
+  ...['WAITING', 'SUSPENDED'].map(slug => ({ id: slug, slug, onboardingState: slug, isActive: true,
+    partnerVisible: true, provisional: false, archivedAt: null })),
+  { id: '7', slug: 'extranet', extranetKey: 'key', isActive: true, partnerVisible: false, provisional: false, archivedAt: null },
   { id: '1', slug: 'visible', isActive: true, partnerVisible: true, provisional: false, archivedAt: null },
   { id: '2', slug: 'hidden', isActive: true, partnerVisible: false, provisional: false, archivedAt: null },
   { id: '3', slug: 'off', isActive: false, partnerVisible: true, provisional: false, archivedAt: null },
@@ -36,6 +41,7 @@ const TENANTS: T[] = [
 /* Ровно та форма условия, которую строит listHotels: равенства, slug.not и OR. */
 function matches(t: Record<string, unknown>, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([k, v]) => {
+    if (k === 'AND') return (v as Record<string, unknown>[]).every((w) => matches(t, w));
     if (k === 'OR') return (v as Record<string, unknown>[]).some((w) => matches(t, w));
     if (v && typeof v === 'object' && 'not' in v) return t[k] !== (v as { not: unknown }).not;
     return t[k] === v;
@@ -48,7 +54,7 @@ function service() {
     admin: {
       tenant: {
         findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
-          TENANTS.filter((t) => matches(t, where)).map((t) => ({ ...t, name: t.slug, country: 'RU' })),
+          TENANTS.filter((t) => matches({ extranetKey: null, onboardingState: null, ...t }, where)).map((t) => ({ ...t, name: t.slug, country: 'RU' })),
         ),
         findUnique: jest.fn(async ({ where }: { where: { slug: string } }) => TENANTS.find((t) => t.slug === where.slug) ?? null),
       },

@@ -42,7 +42,7 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    image: coollabsio/minio@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
     container_name: kars-hotel-minio
     restart: unless-stopped
     environment:
@@ -55,7 +55,7 @@ services:
       - minio_data:/data
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -105,6 +105,7 @@ services:
         export REDIS_URL="$$(to_docker "$$REDIS_URL")"
         export S3_ENDPOINT="$$(to_docker "$$S3_ENDPOINT")"
         export PARTNER_WEBHOOK_URL="$$(to_docker "$$PARTNER_WEBHOOK_URL")"
+        export HOTEL_SETUP_URL="$$(to_docker "$$HOTEL_SETUP_URL")"
         export PARTNER_REPORTS_URL="$$(to_docker "$$PARTNER_REPORTS_URL")"
         export SMTP_HOST=mailhog
         exec node dist/src/main

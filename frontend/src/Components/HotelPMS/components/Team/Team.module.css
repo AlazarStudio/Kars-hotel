@@ -19,7 +19,7 @@
 .pageTitle {
   font-size: 22px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   margin: 0;
 }
 
@@ -101,7 +101,7 @@
   padding: 0;
   margin-left: 16px;
   font-size: 13px;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   cursor: pointer;
   font-family: inherit;
 }

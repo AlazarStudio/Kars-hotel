@@ -10,7 +10,7 @@ import * as authApi from "../api/auth";
 import * as superAdminApi from "../api/superadmin";
 import { getTenantSettings } from "../api/tenant";
 import { flushJournal, startJournal } from "../lib/journal";
-import { isSessionStopped } from "../api/session-refresh";
+import { isSameSession, isSessionStopped, sessionOf } from "../api/session-refresh";
 import {
   API_BASE_URL,
   clearStoredSession,
@@ -188,9 +188,14 @@ export function AuthProvider({ children }) {
    * admin's refresh cookie and make exit impossible).
    */
   const impersonate = useCallback(async (tenant) => {
+    const operator = sessionOf(getAccessToken());
     const result = await superAdminApi.impersonate(tenant.id);
+    if (!isSameSession(operator, sessionOf(getAccessToken()))) {
+      throw new Error("Сессия панели изменилась. Откройте гостиницу заново.");
+    }
     setImpersonatingFlag(true); // block auto-refresh from this point
     setAccessToken(result.accessToken);
+    setUser(result.profile);
     setImpersonatedTenant(tenant);
     persistImpersonatedTenant(tenant);
   }, []);

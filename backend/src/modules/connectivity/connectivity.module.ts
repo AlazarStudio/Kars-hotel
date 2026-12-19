@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { HotelSetupController } from './hotel-setup.controller';
 import { ConnectivityController } from './connectivity.controller';
 import { ConnectivityService } from './connectivity.service';
 import { PartnerKeyService } from './partner-key.service';
@@ -17,7 +18,7 @@ import { PartnersModule } from '../partners/partners.module';
  */
 @Module({
   imports: [InventoryModule, ReservationsModule, AuthModule, RatePlansModule, PartnersModule],
-  controllers: [ConnectivityController],
+  controllers: [ConnectivityController, HotelSetupController],
   providers: [
     ConnectivityService,
     PartnerKeyService,

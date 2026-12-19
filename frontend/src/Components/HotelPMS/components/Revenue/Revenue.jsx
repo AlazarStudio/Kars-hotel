@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   format, startOfMonth, endOfMonth, eachDayOfInterval,
@@ -9,6 +10,7 @@ import { useRoomTypes } from '../../../../hooks/api/useRoomTypes';
 import { useInventory, useBulkUpdateInventory } from '../../../../hooks/api/useInventory';
 import { useRestrictions, useUpsertRestriction, useDeleteRestriction } from '../../../../hooks/api/useRestrictions';
 import NumberInput from '../../shared/NumberInput.jsx';
+import Select from '../../shared/Select';
 
 const DOW_SHORT = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const TODAY_STR = format(new Date(), 'yyyy-MM-dd');
@@ -440,7 +442,7 @@ function Revenue() {
   if (isLoading) {
     return (
       <div className={classes.root}>
-        <div className={classes.pageHeader}><div className={classes.pageTitle}>Продажи и ограничения</div></div>
+
         <div className={classes.empty}>Загрузка...</div>
       </div>
     );
@@ -449,7 +451,7 @@ function Revenue() {
   if (roomTypes.length === 0) {
     return (
       <div className={classes.root}>
-        <div className={classes.pageHeader}><div className={classes.pageTitle}>Продажи и ограничения</div></div>
+
         <div className={classes.empty}>Нет категорий номеров. Создайте их в разделе «Номера».</div>
       </div>
     );
@@ -457,25 +459,24 @@ function Revenue() {
 
   return (
     <div className={classes.root}>
-      <div className={classes.pageHeader}>
-        <div>
-          <div className={classes.pageTitle}>Продажи и ограничения</div>
-          <div style={{ fontSize: 13, color: '#6B7280', marginTop: 2 }}>Сколько номеров открыто на дату и на каких условиях их можно забронировать.</div>
-        </div>
-      </div>
 
-      {/* Room type selector */}
-      <div className={classes.rtTabs}>
-        {roomTypes.map(rt => (
-          <button
-            key={rt.id}
-            className={`${classes.rtTab} ${selectedRt?.id === rt.id ? classes.rtTabActive : ''}`}
-            onClick={() => setSelectedRtId(rt.id)}
-          >
-            {rt.name}
-          </button>
-        ))}
-      </div>
+
+      <SectionToolbar>
+        <Select aria-label="Категория номеров" value={selectedRt?.id ?? ''} onChange={event => setSelectedRtId(event.target.value)}>
+          {roomTypes.map(rt => <option key={rt.id} value={rt.id}>{rt.name}</option>)}
+        </Select>
+            <div className={classes.panelActions}>
+              <div className={classes.calNav} style={{ padding: 0 }}>
+                <div className={classes.calNavLeft}>
+                  <button className={classes.calNavBtn} onClick={() => setViewMonth(m => subMonths(m, 1))}>‹</button>
+                  <span className={classes.calMonthLabel}>{format(viewMonth, 'LLLL yyyy', { locale: ru })}</span>
+                  <button className={classes.calNavBtn} onClick={() => setViewMonth(m => addMonths(m, 1))}>›</button>
+                  <button className={classes.calTodayBtn} onClick={() => setViewMonth(new Date())}>Сегодня</button>
+                </div>
+              </div>
+            </div>      </SectionToolbar>
+      <p style={{ fontSize: 13, color: '#6B7280' }}>Сколько номеров открыто на дату и на каких условиях их можно забронировать.</p>
+
 
       {/* Sub-tabs */}
       <div className={classes.subTabs}>
@@ -502,16 +503,7 @@ function Revenue() {
                 {tab === 'inventory' ? 'Сколько номеров продаём' : 'Условия бронирования'}
               </div>
             </div>
-            <div className={classes.panelActions}>
-              <div className={classes.calNav} style={{ padding: 0 }}>
-                <div className={classes.calNavLeft}>
-                  <button className={classes.calNavBtn} onClick={() => setViewMonth(m => subMonths(m, 1))}>‹</button>
-                  <span className={classes.calMonthLabel}>{format(viewMonth, 'LLLL yyyy', { locale: ru })}</span>
-                  <button className={classes.calNavBtn} onClick={() => setViewMonth(m => addMonths(m, 1))}>›</button>
-                  <button className={classes.calTodayBtn} onClick={() => setViewMonth(new Date())}>Сегодня</button>
-                </div>
-              </div>
-            </div>
+
           </div>
 
           {/* Legend */}

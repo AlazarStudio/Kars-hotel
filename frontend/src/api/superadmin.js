@@ -1,4 +1,5 @@
-import { api } from './client';
+import axios from 'axios';
+import { api, API_BASE_URL } from './client';
 
 export async function getStats() {
   const { data } = await api.get('/admin/stats');
@@ -70,7 +71,15 @@ export async function changeAdminPassword(password) {
 
 export async function impersonate(tenantId) {
   const { data } = await api.post(`/admin/impersonate/${tenantId}`);
-  return data; // { accessToken, accessTtlSeconds }
+  // Получаем профиль до смены сессии. Общий клиент подставил бы токен панели.
+  const { data: profile } = await axios.get(`${API_BASE_URL}/auth/me`, {
+    headers: { Authorization: `Bearer ${data.accessToken}` },
+    timeout: 10000,
+  });
+  if (!profile.isImpersonating || profile.tenantId !== tenantId) {
+    throw new Error('Не удалось подтвердить вход в выбранную гостиницу');
+  }
+  return { ...data, profile };
 }
 
 /* Уход гостиницы (152-ФЗ, план 13.8): выгрузка, затем уничтожение по акту. */

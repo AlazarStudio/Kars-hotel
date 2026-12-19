@@ -54,8 +54,8 @@ export default function InviteAccept() {
   const onSubmit = async (values) => {
     setServerError(null);
     try {
-      await acceptInvite(token, values.password);
-      navigate('/tariffs', { replace: true });
+      const session = await acceptInvite(token, values.password);
+      navigate(session?.user?.hotelSetup ? '/dashboard' : '/tariffs', { replace: true });
     } catch (err) {
       setServerError(errorText(err, 'Не удалось принять приглашение'));
     }

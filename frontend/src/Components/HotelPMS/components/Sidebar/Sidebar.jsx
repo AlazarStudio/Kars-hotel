@@ -1,18 +1,9 @@
-import React, { useEffect, useState } from 'react';
+/* eslint-disable react/prop-types */
+import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import classes from './Sidebar.module.css';
 import { NAV_ITEMS } from '../../constants';
-import { useAuth } from '../../../../auth/AuthContext';
 
-const ROLE_LABELS = {
-  OWNER: 'Владелец',
-  MANAGER: 'Управляющий',
-  FRONT_DESK: 'Служба приёма',
-  HOUSEKEEPING: 'Горничная',
-  ACCOUNTANT: 'Бухгалтер',
-  CHANNEL_MANAGER: 'Менеджер каналов',
-  READ_ONLY: 'Только просмотр',
-};
 
 const ICONS = {
   dashboard: (
@@ -79,78 +70,42 @@ const ICONS = {
   ),
 };
 
-function Sidebar({ hotel }) {
-  const { user, logout } = useAuth();
+function Sidebar({ hotel, collapsed = false, onNavigate, setup = false }) {
+  const items = setup ? NAV_ITEMS.map(item => item.id === 'dashboard' ? { ...item, label: 'Подключение' } : item) : NAV_ITEMS;
   const navigate = useNavigate();
   const location = useLocation();
   const activeSection = location.pathname.slice(1) || 'dashboard';
-
-  const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [location.pathname]);
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-    } catch {
-      // logout is best-effort; even on network error the local session clears
-    }
-  };
+  const navigateTo = path => { navigate(path); onNavigate?.(); };
 
   return (
-    <>
-      {/* Телефон: меню выезжает по кнопке, иначе оно съедает больше половины экрана. */}
-      <div className={classes.mobileBar}>
-        <button type="button" className={classes.burger} aria-label="Меню" onClick={() => setOpen(true)}>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
+    <aside id="pms-sidebar" aria-label="Основное меню" className={`${classes.sidebar} ${classes.efferd} ${collapsed ? classes.collapsed : ''}`} data-collapsed={collapsed}>
+        <div className={classes.brand}><svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" fill="currentColor"/><path d="m14 14 6 6m0-6-6 6" stroke="currentColor" strokeWidth="2.5"/></svg><span>KarsHotel<span className={classes.brandPms}>PMS</span></span></div>
+        <button type="button" className={classes.hotelSwitch} onClick={()=>navigateTo('/settings')} title="Настройки гостиницы">
+          <span className={classes.hotelIcon}>K</span>
+          <span>
+            <strong>{hotel?.name || 'Управление отелем'}</strong>
+            <small title={hotel?.address}>{[hotel?.city, hotel?.address].filter(Boolean).join(' · ') || 'Гостиница'}</small>
+            {hotel?.stars > 0 && <small>{'★'.repeat(hotel.stars)}</small>}
+          </span>
+          <span className={classes.hotelChevron}>⌄</span>
         </button>
-        <span className={classes.mobileTitle}>{NAV_ITEMS.find((i) => i.id === activeSection)?.label || hotel?.name}</span>
-      </div>
-      {open && <div className={classes.backdrop} onClick={() => setOpen(false)} />}
-    <div className={`${classes.sidebar} ${open ? classes.sidebarOpen : ''}`}>
-      <div className={classes.logo}>
-        <div className={classes.logoTitle}>{hotel?.name || 'Управление отелем'}</div>
-        <div className={classes.logoSubtitle}>{hotel?.city} · {hotel?.address}</div>
-        <div className={classes.logoStars}>{'★'.repeat(hotel?.stars || 0)}</div>
-      </div>
 
       <nav className={classes.nav}>
-        {NAV_ITEMS.map((item, i) => (
+        {items.map((item, i) => (
           <React.Fragment key={item.id}>
-            {i === NAV_ITEMS.length - 2 && <div className={classes.divider} />}
-            <div
+            {[1,5,8].includes(i) && <div className={classes.groupLabel}>{i===1 ? 'Работа с гостями' : i===5 ? 'Управление' : 'Гостиница'}</div>}
+            <button type="button" aria-label={item.label} title={item.label} aria-current={activeSection === item.id ? 'page' : undefined}
               className={`${classes.navItem} ${activeSection === item.id ? classes.active : ''}`}
-              onClick={() => navigate(`/${item.id}`)}
+              onClick={() => navigateTo(`/${item.id}`)}
             >
               <span className={classes.navIcon}>{ICONS[item.icon]}</span>
               <span className={classes.navLabel}>{item.label}</span>
-            </div>
+            </button>
           </React.Fragment>
         ))}
       </nav>
 
-      <div className={classes.footer}>
-        {user && (
-          <div className={classes.user}>
-            <div className={classes.userName} title={user.email}>{user.fullName || user.email}</div>
-            <div className={classes.userRole}>
-              {user.isDispatcher ? 'Администратор (диспетчер)' : ROLE_LABELS[user.roleCode] || user.roleCode}
-            </div>
-          </div>
-        )}
-        <button type="button" className={classes.logoutBtn} onClick={handleLogout}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-          Выйти
-        </button>
-        <div className={classes.version}>PMS v1.0 · Beta</div>
-      </div>
-    </div>
-    </>
+    </aside>
   );
 }
 

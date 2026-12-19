@@ -1,3 +1,4 @@
+import SectionToolbar from '../SectionToolbar';
 import { useState } from 'react';
 import classes from './Rooms.module.css';
 import RoomTypeFormModal from './RoomTypeFormModal';
@@ -60,8 +61,6 @@ function Rooms() {
   const [archiveResult, setArchiveResult] = useState(null);
   const [bedsResult, setBedsResult] = useState(null);
   const [bedsModal, setBedsModal] = useState(null);
-  // Страница прокручена — под прилипшей шапкой нужна черта (см. .pageHeaderStuck).
-  const [stuck, setStuck] = useState(false);
   const runDemoSeed = useRunDemoSeed();
   const [showArchived, setShowArchived] = useState(false);
   const [restoreError, setRestoreError] = useState(null);
@@ -161,9 +160,7 @@ function Rooms() {
   if (isLoading) {
     return (
       <div className={classes.root}>
-        <div className={classes.pageHeader}>
-          <div className={classes.pageTitle}>Номерной фонд</div>
-        </div>
+
         <div className={classes.loadingState}>Загружаем данные…</div>
       </div>
     );
@@ -172,9 +169,7 @@ function Rooms() {
   if (isEmpty) {
     return (
       <div className={classes.root}>
-        <div className={classes.pageHeader}>
-          <div className={classes.pageTitle}>Номерной фонд</div>
-        </div>
+
         <div className={classes.emptyState}>
           <div className={classes.emptyIcon}>
             <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -221,15 +216,14 @@ function Rooms() {
     <div
       className={classes.root}
       onClick={() => setHkMenu(null)}
-      onScroll={(e) => setStuck(e.currentTarget.scrollTop > 0)}
     >
       {/* В режиме выбора шапка становится панелью действий: счётчик и
-          «Удалить» там же, где нажали «Выбрать». Шапка прилипает к верху. */}
-      <div className={stuck ? `${classes.pageHeader} ${classes.pageHeaderStuck}` : classes.pageHeader}>
+          «Удалить» там же, где нажали «Выбрать», в общей шапке. */}
+      <SectionToolbar>
         <div className={classes.pageTitle}>
           {selection.active
             ? `Выбрано: ${selectedRooms.length} из ${rooms.length}`
-            : 'Номерной фонд'}
+            : null}
         </div>
         <div className={classes.headerActions}>
           {selection.active ? (
@@ -311,7 +305,7 @@ function Rooms() {
         {selection.active && (archiveResult || bedsResult) && (
           <div className={`${formClasses.notice} ${classes.selectionNotice}`}>{archiveResult || bedsResult}</div>
         )}
-      </div>
+      </SectionToolbar>
 
       {roomTypes.map((cat) => {
         const catRooms = rooms.filter((r) => r.roomTypeId === cat.id);

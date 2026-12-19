@@ -15,14 +15,14 @@
 .pageTitle {
   font-size: 22px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .btnAdd {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   padding: 9px 16px;
@@ -38,7 +38,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   padding: 11px 20px;
@@ -55,8 +55,8 @@
   align-items: center;
   gap: 7px;
   background: transparent;
-  color: #1E88E5;
-  border: 1px solid #1E88E5;
+  color: var(--pms-accent, #1E88E5);
+  border: 1px solid var(--pms-accent, #1E88E5);
   padding: 8px 14px;
   border-radius: 8px;
   font-size: 13px;
@@ -111,7 +111,7 @@
   height: 88px;
   border-radius: 50%;
   background: #F1F5F9;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -121,7 +121,7 @@
 .emptyTitle {
   font-size: 18px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   margin-bottom: 8px;
 }
 
@@ -160,11 +160,11 @@
 }
 
 .planTab:hover {
-  border-color: #1E88E5;
+  border-color: var(--pms-accent, #1E88E5);
 }
 
 .planTabActive {
-  border-color: #1E88E5;
+  border-color: var(--pms-accent, #1E88E5);
   background: rgba(30, 136, 229, 0.06);
   box-shadow: 0 0 0 2px rgba(30, 136, 229, 0.18);
 }
@@ -178,7 +178,7 @@
 .planTabName {
   font-size: 14px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .planTabInherits {
@@ -210,7 +210,7 @@
   justify-content: space-between;
   align-items: center;
   padding: 14px 18px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-bottom: 1px solid #E5E7EB;
   gap: 12px;
 }
@@ -218,7 +218,7 @@
 .planPanelTitle {
   font-size: 16px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   margin-bottom: 2px;
 }
 
@@ -276,8 +276,8 @@
 }
 .subTab:hover { color: #111827; }
 .subTabActive {
-  color: #1E88E5;
-  border-bottom-color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
+  border-bottom-color: var(--pms-accent, #1E88E5);
 }
 .subTabBadge {
   font-size: 11px;
@@ -324,7 +324,7 @@
 .stdName {
   font-size: 14px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 .stdMeta {
   font-size: 11.5px;
@@ -366,7 +366,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-bottom: 1px solid #E5E7EB;
   flex-wrap: wrap;
 }
@@ -476,7 +476,7 @@
 .calMonthLabel {
   font-size: 14px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   margin: 0 6px;
   min-width: 130px;
   text-align: center;
@@ -501,7 +501,7 @@
   border-radius: 6px;
   padding: 5px 12px;
   cursor: pointer;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
@@ -523,7 +523,7 @@
   font-family: inherit;
   font-size: 14px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   padding: 4px 6px;
   border-radius: 6px;
   min-width: 150px;
@@ -552,7 +552,7 @@
 }
 .calDaysToggleActive {
   background: #fff;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
@@ -591,7 +591,7 @@
 .calMonthPickerYearLabel {
   font-size: 14px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 .calMonthPickerGrid {
   display: grid;
@@ -632,7 +632,7 @@
   left: 0;
   z-index: 3;
   padding: 8px 12px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-right: 1px solid #E5E7EB;
   border-bottom: 1px solid #E5E7EB;
   font-weight: 600;
@@ -645,7 +645,7 @@
 .calDayHeader {
   padding: 6px 4px 5px;
   text-align: center;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border-right: 1px solid #F1F5F9;
   border-bottom: 1px solid #E5E7EB;
 }
@@ -653,7 +653,7 @@
 .calDayNum {
   font-size: 13px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   line-height: 1.1;
 }
 
@@ -676,7 +676,7 @@
 }
 
 .calToday .calDayNum {
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
 }
 
 .calRowLabel {
@@ -695,7 +695,7 @@
 .calRoomTypeName {
   font-size: 13.5px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   line-height: 1.2;
 }
 
@@ -751,11 +751,11 @@
   font-family: inherit;
   text-align: center;
   background: #fff;
-  border: 2px solid #1E88E5 !important;
+  border: 2px solid var(--pms-accent, #1E88E5) !important;
   outline: none;
   font-size: 12px;
   font-weight: 600;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .calendarEmpty {
@@ -803,7 +803,7 @@
 .tariffName {
   font-size: 15px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   line-height: 1.3;
 }
 
@@ -826,7 +826,7 @@
 .price {
   font-size: 20px;
   font-weight: 700;
-  color: #1E88E5;
+  color: var(--pms-accent, #1E88E5);
   margin-top: 2px;
 }
 .price span {
@@ -921,7 +921,7 @@
 .modalTitle {
   font-size: 17px;
   font-weight: 700;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
 }
 
 .closeBtn {
@@ -960,14 +960,14 @@
   padding: 9px 12px;
   font-size: 14px;
   font-family: inherit;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   background: #fff;
   width: 100%;
   box-sizing: border-box;
   outline: none;
   transition: border-color 0.15s;
 }
-.input:focus { border-color: #1E88E5; box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
+.input:focus { border-color: var(--pms-accent, #1E88E5); box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
 
 .textarea {
   border: 1px solid #D1D5DB;
@@ -975,7 +975,7 @@
   padding: 9px 12px;
   font-size: 14px;
   font-family: inherit;
-  color: #0F1F3F;
+  color: var(--pms-ink, #0F1F3F);
   background: #fff;
   width: 100%;
   box-sizing: border-box;
@@ -983,7 +983,7 @@
   resize: vertical;
   transition: border-color 0.15s;
 }
-.textarea:focus { border-color: #1E88E5; box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
+.textarea:focus { border-color: var(--pms-accent, #1E88E5); box-shadow: 0 0 0 3px rgba(30,136,229,0.1); }
 
 .modalFooter {
   display: flex;
@@ -994,7 +994,7 @@
 }
 
 .btnSave {
-  background: #1E88E5;
+  background: var(--pms-accent, #1E88E5);
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -1040,7 +1040,7 @@
   padding: 16px 18px;
   border: 1px solid #E2E8F0;
   border-radius: 12px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
 }
 .sectionTitle {
   font-size: 15px;
@@ -1095,7 +1095,7 @@
   color: #374151;
   cursor: pointer;
 }
-.checkRow input { width: 15px; height: 15px; accent-color: #2563EB; cursor: pointer; }
+.checkRow input { width: 15px; height: 15px; accent-color: var(--pms-accent, #2563EB); cursor: pointer; }
 
 .fieldHint { margin-top: 5px; font-size: 12px; color: #9CA3AF; line-height: 1.45; }
 
@@ -1115,7 +1115,7 @@
 .corpNotes { margin: 8px 0 0; padding-left: 18px; color: #4B5563; line-height: 1.6; }
 
 .corp_CONFIRMED { background: #F0FDF4; border-color: #BBF7D0; }
-.corp_DRAFT     { background: #F8FAFC; border-color: #E2E8F0; }
+.corp_DRAFT     { background: var(--pms-soft, #F8FAFC); border-color: #E2E8F0; }
 .corp_STALE     { background: #FFFBEB; border-color: #FDE68A; }
 .corp_REJECTED  { background: #FEF2F2; border-color: #FECACA; }
 
@@ -1136,7 +1136,7 @@
   margin: 10px 22px 0;
   padding: 10px 12px;
   border-radius: 9px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   border: 1px solid #E2E8F0;
   font-size: 12.5px;
   color: #475569;
@@ -1163,7 +1163,7 @@
   border-radius: 6px;
   font-size: 12px;
   color: #0F172A;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
 }
 .planCondition > span { color: #94A3B8; }
 
@@ -1202,7 +1202,7 @@
 .rowCats { font-size: 11px; color: #94A3B8; }
 .rowNoCat { font-size: 11px; color: #B45309; }
 
-.sliceBox { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.sliceBox { background: var(--pms-soft, #F8FAFC); border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
 .sliceHead { font-size: 12.5px; font-weight: 600; color: #334155; margin-bottom: 6px; }
 .sliceList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .sliceList li { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: #0F172A; }
@@ -1220,7 +1220,7 @@
   padding: 12px 16px;
   border: 1px solid #E2E8F0;
   border-radius: 10px;
-  background: #F8FAFC;
+  background: var(--pms-soft, #F8FAFC);
   font-size: 13px;
   color: #334155;
 }
