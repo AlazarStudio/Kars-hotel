@@ -42,7 +42,7 @@
     "class-validator": "^0.14.4",
     "cookie-parser": "^1.4.7",
     "date-fns": "^4.2.1",
-    "helmet": "^8.1.0",
+    "helmet": "^9.0.0",
     "ioredis": "^5.10.1",
     "minio": "^8.0.7",
     "nestjs-pino": "^4.6.1",
