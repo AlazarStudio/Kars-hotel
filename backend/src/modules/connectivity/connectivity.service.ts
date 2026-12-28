@@ -593,7 +593,7 @@ export class ConnectivityService {
     partnerId: string,
     idempotencyKey?: string | string[],
   ) {
-    validateChannelGuests(dto.channelGuests);
+    validateChannelGuests(dto.channelGuests, dto.guestKind);
     const channel: ReservationChannelContext = { partnerId, channelGuests: dto.channelGuests };
     if (idempotencyKey !== undefined) {
       if (
@@ -825,12 +825,11 @@ export class ConnectivityService {
     /* Заодно убеждаемся, что бронь принадлежит ЭТОЙ гостинице: RLS не пустит
        к чужой, и `getReservation` бросит «не найдено» раньше правки. */
     const before = await this.getReservation(slug, id, partnerId);
-    validateChannelGuests(dto.channelGuests);
 
     const row = await this.prisma.forTenantExplicit(tenant.id, (tx) =>
       tx.reservation.findUnique({
         where: { id },
-        select: { channelManaged: true, version: true },
+        select: { channelManaged: true, version: true, guestKind: true },
       }),
     );
     if (!row?.channelManaged) {
@@ -839,6 +838,7 @@ export class ConnectivityService {
       );
     }
 
+    validateChannelGuests(dto.channelGuests, row.guestKind);
     await this.runAsTenant(tenant.id, () =>
       this.reservations.update(id, {
         // Версию партнёр может не знать — тогда работаем от текущей.

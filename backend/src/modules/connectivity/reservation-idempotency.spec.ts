@@ -100,6 +100,18 @@ describe('partner creation HTTP boundary', () => {
     },
   );
 
+  it('creates a full disruption booking with an unlinked infant and two occupied places', async () => {
+    const { svc, createReservation } = make();
+    const channelGuests = [
+      { category: 'ADULT', occupiesPlace: true, fullName: 'A' },
+      { category: 'ADULT', occupiesPlace: true, fullName: 'B' },
+      { category: 'INFANT', occupiesPlace: false, fullName: 'Infant' },
+    ] as const;
+    await create(svc, { ...DTO, guestKind: 'DISRUPTION', adults: 2, channelGuests: [...channelGuests] });
+    expect(createReservation.mock.calls[0][0]).toMatchObject({ adults: 2 });
+    expect(createReservation.mock.calls[0][2]).toMatchObject({ channelGuests });
+  });
+
   it('replays a guest roster after JSONB reordered object keys', async () => {
     const { svc, replay } = make();
     replay.mockResolvedValue(CREATED);

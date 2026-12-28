@@ -19,13 +19,13 @@ export class ChannelGuestDto {
   adultIndex?: number;
 }
 
-// Индекс относится только к составу этой брони. Чужих идентификаторов в PMS нет.
-export function validateChannelGuests(guests?: ChannelGuestDto[]) {
+// В ФАП связь с сопровождающим необязательна. Если она указана, проверяем её внутри этой брони.
+export function validateChannelGuests(guests?: ChannelGuestDto[], guestKind?: 'CREW' | 'DISRUPTION' | null) {
   if (!guests?.length) return;
   for (const guest of guests) {
     if ((!guest.occupiesPlace && guest.category !== 'INFANT') ||
         (guest.adultIndex != null && (guest.category !== 'INFANT' || guests[guest.adultIndex]?.category !== 'ADULT')) ||
-        (!guest.occupiesPlace && guest.adultIndex == null)) {
+        (!guest.occupiesPlace && guest.adultIndex == null && guestKind !== 'DISRUPTION')) {
       throw new BadRequestException('Invalid reservation guest or accompanying adult');
     }
   }

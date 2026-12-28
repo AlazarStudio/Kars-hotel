@@ -26,6 +26,27 @@ function service(row: object | null) {
 }
 
 describe('Партнёрский API — только свои брони', () => {
+  it('при добавлении инфанта без привязки проверяет вид существующей брони', async () => {
+    const channelGuests = [
+      { fullName: 'Adult', category: 'ADULT', occupiesPlace: true },
+      { fullName: 'Infant', category: 'INFANT', occupiesPlace: false },
+    ] as const;
+    const update = jest.fn();
+    const change = (guestKind: string) => {
+      const svc = service({ ...ROW, channelManaged: true, partnerId: 'p-avia', guestKind });
+      Object.assign(svc, {
+        logger: { log: jest.fn() },
+        runAsTenant: (_tenant: string, fn: () => unknown) => fn(),
+        reservations: { update },
+      });
+      return svc.updateReservation('h1', 'r1', { channelGuests: [...channelGuests] }, 'p-avia');
+    };
+    await change('DISRUPTION');
+    expect(update.mock.calls[0][2]).toMatchObject({ channelGuests });
+    await expect(change('CREW')).rejects.toMatchObject({ status: 400 });
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('возвращает трёх гостей и два места, в том числе инфанта без места', async () => {
     const channelGuests = [
       { fullName: 'Adult', category: 'ADULT', occupiesPlace: true },
