@@ -16,7 +16,7 @@ import { HousekeepingService } from '../housekeeping/housekeeping.service';
 import { PartnerWebhookService } from '../connectivity/partner-webhook.service';
 import { CreateReservationDto } from './dto/create-reservation.dto';
 import { UpdateReservationDto } from './dto/update-reservation.dto';
-import { allocatePlace, placesOf, type PlaceHolder } from './room-places';
+import { allocatePlace, freeRoomPlaces, placesOf, type PlaceHolder } from './room-places';
 import type { PartnerStayInfo } from './stay-times';
 import { SwapReservationsDto } from './dto/swap-reservations.dto';
 import { mealCostOf, mealTermsOf } from '../rate-plans/meal-terms';
@@ -30,6 +30,15 @@ function reservationDay(value: string | Date): string {
 const VALID_SOURCES = ['DIRECT', 'PHONE', 'ONLINE', 'OTA', 'CORPORATE'];
 const VALID_STATUSES = ['NEW', 'CONFIRMED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW'];
 export const RESERVATION_CREATE_REJECTED_CODE = 'RESERVATION_CREATE_REJECTED';
+
+/** Одинаковый ответ каналу при проверке номера и при отказе уже в транзакции. */
+export function roomUnavailable(roomNumber: string, freePlaces: number, requestedPlaces: number) {
+  return {
+    statusCode: 409, error: 'Conflict', reason: 'ROOM_UNAVAILABLE',
+    message: 'Chosen room is no longer available for the selected dates',
+    roomNumber, freePlaces, requestedPlaces,
+  };
+}
 
 export interface ReservationChannelContext {
   channelGuests?: readonly { fullName: string; category: string; occupiesPlace: boolean; adultIndex?: number }[];
@@ -142,7 +151,8 @@ export class ReservationsService {
 
     type CreateResult =
       | ({ ok: true; replayed: boolean } & CreatedReservation)
-      | { ok: false; reason: 'ROOM_NOT_FOUND' | 'NO_PLACE_AVAILABLE' };
+      | { ok: false; reason: 'ROOM_NOT_FOUND' }
+      | { ok: false; reason: 'NO_PLACE_AVAILABLE'; roomNumber: string; freePlaces: number };
 
     const result = await this.prisma.forTenant(async (tx): Promise<CreateResult> => {
       if (channel?.idempotency) {
@@ -162,9 +172,9 @@ export class ReservationsService {
 
       // 1. Verify room exists and get capacity
       const rooms = await tx.$queryRaw<
-        { id: string; room_type_id: string; capacity: number; multi_place: boolean }[]
+        { id: string; number: string; room_type_id: string; capacity: number; multi_place: boolean }[]
       >`
-        SELECT r.id, r.room_type_id, r.capacity, t.multi_place_enabled AS multi_place
+        SELECT r.id, r.number, r.room_type_id, r.capacity, t.multi_place_enabled AS multi_place
         FROM room r
         JOIN tenant t ON t.id = r.tenant_id
         WHERE r.id = ${dto.roomId}::uuid
@@ -184,7 +194,12 @@ export class ReservationsService {
         guests: { adults: dto.adults, children: dto.children ?? 0 },
         others,
       });
-      if (placeNumber === null) return { ok: false, reason: 'NO_PLACE_AVAILABLE' };
+      if (placeNumber === null) {
+        return {
+          ok: false, reason: 'NO_PLACE_AVAILABLE', roomNumber: rooms[0].number,
+          freePlaces: freeRoomPlaces({ capacity, multiPlace, others }),
+        };
+      }
 
       // 4. Insert reservation
       const [res] = await tx.$queryRaw<
@@ -249,7 +264,13 @@ export class ReservationsService {
         case 'ROOM_NOT_FOUND':
           throw new NotFoundException(rejected('Room not found or inactive'));
         case 'NO_PLACE_AVAILABLE':
-          throw new ConflictException(rejected('No available place in this room for the selected period'));
+          if (channel) {
+            throw new ConflictException({
+              ...roomUnavailable(result.roomNumber, result.freePlaces, dto.adults + (dto.children ?? 0)),
+              ...(channel.idempotency ? { code: RESERVATION_CREATE_REJECTED_CODE } : {}),
+            });
+          }
+          throw new ConflictException('No available place in this room for the selected period');
       }
     }
 

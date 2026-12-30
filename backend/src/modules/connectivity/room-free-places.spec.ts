@@ -50,7 +50,7 @@ const RES: Res[] = [
   { room_id: 'r46', place_number: 2, adults: 1, children: 0, check_in: '2026-10-28', check_out: '2026-11-13' },
 ];
 
-function make(multiPlace: boolean, reservations: Res[] = RES) {
+function make(multiPlace: boolean, reservations: Res[] = RES, rooms = [ROOM], inventory = 16) {
   const svc = Object.create(ConnectivityService.prototype) as ConnectivityService;
   /* $queryRaw — тег шаблона: первый аргумент — части строки, дальше значения.
      Запрос номеров отдаёт ROOM, запрос броней — пересекающиеся с периодом. */
@@ -77,9 +77,13 @@ function make(multiPlace: boolean, reservations: Res[] = RES) {
           !(r.id && excluded.includes(r.id) && r.partner_id === partner && r.channel_managed),
       );
     }
-    return [ROOM];
+    return rooms;
   });
-  const tx = { $queryRaw: queryRaw, room: { findMany: async () => [ROOM_FUND] } };
+  const tx = {
+    $queryRaw: queryRaw,
+    room: { findMany: async () => [ROOM_FUND] },
+    roomType: { findMany: async () => [{ ...ROOM_FUND.roomType, maxOccupancy: 2 }] },
+  };
   const prisma = {
     forTenantExplicit: jest.fn(async (_id: string, cb: (t: typeof tx) => unknown) => cb(tx)),
     admin: {
@@ -94,8 +98,17 @@ function make(multiPlace: boolean, reservations: Res[] = RES) {
       },
     },
   };
-  Object.assign(svc, { prisma });
+  Object.assign(svc, {
+    prisma,
+    partnerQuery: async () => ({}),
+    ratePlans: { partnerPlans: async () => [] },
+    availability: {
+      check: async () => ({ nights: 1, days: [{ available: inventory }], bookable: inventory > 0 }),
+      priceByPlan: async () => [],
+    },
+  });
   return svc as unknown as {
+    availabilityFor: ConnectivityService['availabilityFor'];
     listRooms: ConnectivityService['listRooms'];
     roomAvailability: ConnectivityService['roomAvailability'];
     listRoomsForCategory: (
@@ -121,6 +134,42 @@ function make(multiPlace: boolean, reservations: Res[] = RES) {
     ) => Promise<string>;
   };
 }
+
+describe('предложение партнёру и проверка при брони', () => {
+  const dates = { checkIn: '2026-10-24', checkOut: '2026-10-25' };
+  const rooms = [ROOM, { ...ROOM, id: 'empty', number: '47' }, { ...ROOM, id: 'full', number: '48' }];
+  const reservations = [...RES, { ...RES[1], room_id: 'full', place_number: 1, adults: 2 }];
+
+  it.each([
+    [true, 1, 2, 1, true],
+    [true, 2, 1, 1, false],
+    [false, 1, 1, 0, false],
+  ] as const)('по местам %s, гостей %i — считает только подходящие номера', async (multi, guests, count, free, fits) => {
+    const svc = make(multi, reservations, rooms);
+    const { offers } = await svc.availabilityFor('hotel', { ...dates, guests }, 'partner');
+    expect(offers).toHaveLength(1);
+    expect(offers[0].roomsAvailable).toBe(count);
+    expect(offers[0].rooms).toMatchObject([
+      { freePlaces: free, available: fits, capacity: 2 },
+      { freePlaces: 2, available: true },
+      { freePlaces: 0, available: false },
+    ]);
+  });
+
+  it('сохраняет меньший лимит продаж и не предлагает категорию без подходящих номеров', async () => {
+    const limited = await make(true, [], rooms, 1).availabilityFor('hotel', dates, 'partner');
+    expect(limited.offers[0].roomsAvailable).toBe(1);
+    const full = await make(true).availabilityFor('hotel', { ...dates, guests: 2 }, 'partner');
+    expect(full.offers).toEqual([]);
+  });
+
+  it('называет номер и остаток мест при конфликте перед созданием брони', async () => {
+    await expect(make(true).resolvePinnedRoom('t', ROOM.id, 'rt', dates.checkIn, dates.checkOut, 2))
+      .rejects.toMatchObject({ response: expect.objectContaining({
+        reason: 'ROOM_UNAVAILABLE', roomNumber: ROOM.number, freePlaces: 1, requestedPlaces: 2,
+      }) });
+  });
+});
 
 describe('номер свободен по местам, а не по сумме людей', () => {
   it('показывает свободные места на весь период и учитывает исключение только своей брони', async () => {

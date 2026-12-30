@@ -17,9 +17,10 @@ import { AvailabilityService } from '../inventory/availability.service';
 import {
   ReservationsService,
   RESERVATION_CREATE_REJECTED_CODE,
+  roomUnavailable,
   type ReservationChannelContext,
 } from '../reservations/reservations.service';
-import { freeRoomPlaces, roomFits, type PlaceHolder } from '../reservations/room-places';
+import { freeRoomPlaces, type PlaceHolder } from '../reservations/room-places';
 import { ConnectAvailabilityDto } from './dto/connect-availability.dto';
 import { ConnectRoomAvailabilityDto } from './dto/connect-room-availability.dto';
 import { validateChannelGuests } from './dto/channel-guest.dto';
@@ -433,19 +434,6 @@ export class ConnectivityService {
         /** НДС тарифа партнёра, %; цены тарифа партнёра — без НДС. */
         vatRate: number | null;
       };
-      type OfferRoom = {
-        id: string;
-        number: string;
-        floor: number;
-        capacity: number;
-        bedType: string;
-        singleBeds: number;
-        doubleBeds: number;
-        sofas: number;
-        extraBeds: number;
-        view: string;
-        available: boolean;
-      };
       /* КОРПОРАТИВНЫЙ ТАРИФ РЕШАЕТ, ПО КАКОЙ ЦЕНЕ СПРАШИВАЕТ ОПЕРАТОР.
        *
        * Раньше «ценой предложения» была самая дешёвая из всех тарифов отеля.
@@ -478,7 +466,7 @@ export class ConnectivityService {
         nightlyRate: number;
         currency: string;
         ratePlans: OfferRatePlan[];
-        rooms: OfferRoom[];
+        rooms: Awaited<ReturnType<ConnectivityService['listRoomsForCategory']>>;
       }> = [];
 
       let nights = 0;
@@ -489,8 +477,14 @@ export class ConnectivityService {
         nights = avail.nights;
         if (!avail.days.length) continue;
 
-        const roomsAvailable = Math.min(...avail.days.map((d) => d.available));
-        if (roomsAvailable < 1 || !avail.bookable) continue;
+        const saleLimit = Math.min(...avail.days.map((d) => d.available));
+        if (saleLimit < 1 || !avail.bookable) continue;
+
+        // Лимит продаж не гарантирует свободных комнат. На даты без строки
+        // inventory он равен всему фонду. Нужны места в одной комнате на весь срок.
+        const rooms = await this.listRoomsForCategory(tenant.id, rt.id, dto.checkIn, dto.checkOut, dto.guests);
+        const roomsAvailable = Math.min(saleLimit, rooms.filter((room) => room.available).length);
+        if (roomsAvailable === 0) continue;
 
         // Per-rate-plan offers (TravelLine-style): each plan gets a per-night
         // breakdown + total via the shared resolution chain (override → season
@@ -535,11 +529,6 @@ export class ConnectivityService {
           corporateNightly ??
           cheapestPlanNightly ??
           (firstNight.minPrice != null ? Number(firstNight.minPrice) : Number(rt.basePrice));
-
-        // Physical rooms of this category, each with its parameters and whether
-        // it is free for the whole stay — so the partner's dispatcher can pick a
-        // specific room and see occupied ones up-front (not at booking time).
-        const rooms = await this.listRoomsForCategory(tenant.id, rt.id, dto.checkIn, dto.checkOut);
 
         offers.push({
           categoryId: rt.id,
@@ -1361,6 +1350,7 @@ export class ConnectivityService {
     roomTypeId: string,
     checkIn: string,
     checkOut: string,
+    guests = 1,
   ): Promise<
     Array<{
       id: string;
@@ -1373,6 +1363,7 @@ export class ConnectivityService {
       sofas: number;
       extraBeds: number;
       view: string;
+      freePlaces: number;
       available: boolean;
       /** Д4 · держится ли номер за партнёром: NONE | QUOTA | RESERVE. */
       hold: string;
@@ -1402,7 +1393,7 @@ export class ConnectivityService {
           AND r.is_active = true
         ORDER BY r.floor ASC, r.number ASC
       `;
-      const fits = await this.roomsFitByPlaces(tx, tenantId, rows, checkIn, checkOut, 1);
+      const places = await this.freePlacesByRoom(tx, tenantId, rows, checkIn, checkOut);
       return rows.map((r) => ({
         id: r.id,
         number: r.number,
@@ -1414,7 +1405,8 @@ export class ConnectivityService {
         sofas: r.sofas,
         extraBeds: r.extra_beds,
         view: r.view,
-        available: fits.get(r.id) === true,
+        freePlaces: places.get(r.id) ?? 0,
+        available: (places.get(r.id) ?? 0) >= guests,
         // Признак информационный: занятость считается одинаково для всех
         // номеров, блок лишь подсказывает диспетчеру, что номер «его».
         hold: r.partner_hold,
@@ -1437,8 +1429,8 @@ export class ConnectivityService {
     guests = 1,
   ): Promise<string> {
     return this.prisma.forTenantExplicit(tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: string; room_type_id: string; capacity: number }>>`
-        SELECT r.id, r.room_type_id, r.capacity
+      const rows = await tx.$queryRaw<Array<{ id: string; number: string; room_type_id: string; capacity: number }>>`
+        SELECT r.id, r.number, r.room_type_id, r.capacity
         FROM room r
         WHERE r.id = ${roomId}::uuid
           AND r.is_active = true
@@ -1449,9 +1441,10 @@ export class ConnectivityService {
       if (room.room_type_id !== roomTypeId) {
         throw new ConflictException('Chosen room does not belong to the requested category');
       }
-      const fits = await this.roomsFitByPlaces(tx, tenantId, [room], checkIn, checkOut, guests);
-      if (fits.get(room.id) !== true) {
-        throw new ConflictException('Chosen room is no longer available for the selected dates');
+      const places = await this.freePlacesByRoom(tx, tenantId, [room], checkIn, checkOut);
+      const freePlaces = places.get(room.id) ?? 0;
+      if (freePlaces < Math.max(1, guests)) {
+        throw new ConflictException(roomUnavailable(room.number, freePlaces, guests));
       }
       return room.id;
     });
@@ -1474,25 +1467,21 @@ export class ConnectivityService {
           AND r.is_active = true
         ORDER BY r.number ASC
       `;
-      const fits = await this.roomsFitByPlaces(tx, tenantId, rows, checkIn, checkOut, guests);
-      return rows.find((r) => fits.get(r.id) === true)?.id ?? null;
+      const places = await this.freePlacesByRoom(tx, tenantId, rows, checkIn, checkOut);
+      return rows.find((r) => (places.get(r.id) ?? 0) >= Math.max(1, guests))?.id ?? null;
     });
   }
 
-  /* Какие из номеров примут бронь на `guests` человек на эти даты — правилом
-     room-places.ts (roomFits): обычная гостиница — номер целиком, только если
-     в нём никого; койко-места — нужно столько мест, ни одно из которых не
-     занято НИ ОДНОЙ пересекающейся бронью. Брони — одним запросом на все
-     номера. Выезд в день заезда не пересекается (check_out > check_in). */
-  private async roomsFitByPlaces(
+  /* Один остаток на весь срок для выдачи, выбора комнаты и проверки перед бронью.
+     Брони всех комнат читаем одним запросом. */
+  private async freePlacesByRoom(
     tx: { $queryRaw: PrismaService['$queryRaw'] },
     tenantId: string,
     rooms: Array<{ id: string; capacity: number }>,
     checkIn: string,
     checkOut: string,
-    guests: number,
-  ): Promise<Map<string, boolean>> {
-    const out = new Map<string, boolean>();
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
     if (rooms.length === 0) return out;
     const tenant = await this.prisma.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -1508,10 +1497,9 @@ export class ConnectivityService {
     for (const room of rooms) {
       out.set(
         room.id,
-        roomFits({
+        freeRoomPlaces({
           capacity: room.capacity,
           multiPlace,
-          guests: { adults: Math.max(1, guests), children: 0 },
           others: byRoom.get(room.id) ?? [],
         }),
       );

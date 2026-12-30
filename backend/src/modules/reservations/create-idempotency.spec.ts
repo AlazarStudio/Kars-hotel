@@ -60,7 +60,7 @@ function make() {
           const sql = strings.join('?');
           calls.push({ sql, values });
           if (sql.includes('FROM room r'))
-            return [{ id: DTO.roomId, room_type_id: 'cat', capacity: 2, multi_place: false }];
+            return [{ id: DTO.roomId, number: '201', room_type_id: 'cat', capacity: 2, multi_place: false }];
           if (sql.includes('INSERT INTO reservation')) {
             const columns = /INSERT INTO reservation\s*\(([\s\S]*?)\)\s*VALUES/
               .exec(sql)![1]
@@ -140,7 +140,10 @@ describe('durable partner reservation idempotency', () => {
     const { service, rows } = make();
     await create(service(), CHANNEL);
     await expect(create(service(), { ...CHANNEL, partnerId: 'p-other' })).rejects.toMatchObject({
-      response: expect.objectContaining({ code: 'RESERVATION_CREATE_REJECTED' }),
+      response: expect.objectContaining({
+        code: 'RESERVATION_CREATE_REJECTED', reason: 'ROOM_UNAVAILABLE',
+        roomNumber: '201', freePlaces: 0, requestedPlaces: 1,
+      }),
     });
     expect(rows).toHaveLength(1);
   });
