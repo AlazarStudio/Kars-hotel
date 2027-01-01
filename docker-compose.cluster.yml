@@ -5,7 +5,7 @@
 # api и backup по-прежнему ходят на postgres:5432.
 services:
   postgres:
-    image: haproxy:3.2-alpine
+    image: haproxy:3.5-alpine
     environment: !reset {}
     volumes: !override
       - ./cluster/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
